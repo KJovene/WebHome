@@ -1,0 +1,45 @@
+import Database from 'better-sqlite3';
+
+export type Db = Database.Database;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL,
+  shared INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  tool_use_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_events_dedupe
+  ON events(session_id, event, tool_use_id) WHERE tool_use_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS feed_items (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL,
+  source TEXT NOT NULL,
+  title TEXT NOT NULL,
+  link TEXT NOT NULL,
+  published_at INTEGER,
+  fetched_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feed_meta (
+  url TEXT PRIMARY KEY,
+  etag TEXT,
+  last_modified TEXT,
+  last_error TEXT
+);
+`;
+
+export function openDb(file: string): Db {
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL');
+  db.exec(SCHEMA);
+  return db;
+}

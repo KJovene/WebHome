@@ -1,0 +1,37 @@
+export type AgentEventName = 'SessionStart' | 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse'
+  | 'Notification' | 'Stop' | 'SubagentStop' | 'SessionEnd';
+export interface AgentEvent {
+  id: number;               // server row id (monotonic), used as SSE id
+  sessionId: string; event: AgentEventName; ts: number;   // ms epoch, from the hook
+  project: string; cwd: string; branch?: string;
+  prompt?: string; tool?: string; target?: string; toolUseId?: string;
+  message?: string; notificationType?: string;
+}
+export type AgentStatus = 'working' | 'waiting' | 'idle' | 'ended';
+export interface AgentSession {
+  sessionId: string; project: string; branch?: string; status: AgentStatus;
+  task?: string;            // first line of the last prompt
+  lastTool?: string; lastTarget?: string; waitingMessage?: string;
+  startedAt: number; lastEventAt: number; idleSince?: number; toolCount: number;
+}
+export interface VpsPoint { ts: number; cpu: number; mem: number }
+export interface VpsSnapshot { cpuPct: number; memPct: number; diskPct: number; load1: number;
+  uptimeS: number; history: VpsPoint[] }
+export interface MonitorStatus { name: string; up: boolean; responseMs?: number; certDays?: number }
+export type NewsCategory = 'badminton' | 'devweb' | 'cyber';
+export interface FeedItem { id: string; category: NewsCategory; source: string; title: string;
+  link: string; publishedAt: number | null }
+export interface LinkItem { label: string; url: string; vpn?: boolean; monitor?: string }
+export interface LinkGroup { title: string; links: LinkItem[] }
+export interface DashboardState {
+  now: number; agents: AgentSession[]; activity: AgentEvent[];
+  monitors: MonitorStatus[] | null;     // null = Kuma unreachable → "état inconnu"
+  vps: VpsSnapshot | null;
+  news: Record<NewsCategory, FeedItem[]>; feedErrors: string[];   // source names in error
+  links: LinkGroup[];
+}
+export type StreamMessage =
+  | { type: 'agents'; agents: AgentSession[]; event: AgentEvent }
+  | { type: 'vps'; vps: VpsSnapshot }
+  | { type: 'monitors'; monitors: MonitorStatus[] | null }
+  | { type: 'news'; news: DashboardState['news']; feedErrors: string[] };
