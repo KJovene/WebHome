@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { connectStream, fetchState, logout, STREAM_RETRY_MS, type StreamHandlers } from './api';
+import {
+  connectStream, fetchState, logout, STATE_TIMEOUT_MS, STREAM_RETRY_MS, STREAM_SILENCE_MS, type StreamHandlers,
+} from './api';
 import { FakeEventSource } from './testing/FakeEventSource';
 
 const json = (body: unknown, status = 200) =>
@@ -9,6 +11,16 @@ describe('fetchState', () => {
   it('returns the dashboard state', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ now: 1 })));
     expect(await fetchState()).toEqual({ now: 1 });
+  });
+
+  it('gives up after a timeout so a hung server cannot block the reconnection checks', async () => {
+    const fetchMock = vi.fn(async () => json({ now: 1 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    await fetchState();
+    expect(timeout).toHaveBeenCalledWith(STATE_TIMEOUT_MS);
+    expect(STATE_TIMEOUT_MS).toBe(10_000);
+    expect(fetchMock).toHaveBeenCalledWith('/api/state', expect.objectContaining({ signal: timeout.mock.results[0]!.value }));
   });
 
   it("returns 'unauthorized' on 401", async () => {
@@ -109,6 +121,7 @@ describe('connectStream', () => {
     es.open();
     es.fail();
     await flush();
+    handlers.onState.mockClear();
     fetchMock.mockImplementation(() => new Promise((r) => { release = () => r(json(state)); }));
     es.open();
     es.send('agents', agentsMsg(9), '9');
@@ -137,6 +150,7 @@ describe('connectStream', () => {
     es.open();
     es.fail();
     await flush();
+    handlers.onState.mockClear();
     fetchMock.mockImplementation(async () => json({ error: 'unauthorized' }, 401));
     es.open();
     await flush();
@@ -189,5 +203,94 @@ describe('connectStream', () => {
     es.send('vps', { type: 'vps', vps: null });
     expect(handlers.onMessage).not.toHaveBeenCalled();
     expect(handlers.onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('passes the snapshot fetched by the session check on to onState, still reconnecting', async () => {
+    connectStream(handlers);
+    const es = FakeEventSource.last;
+    es.open();
+    es.fail();
+    await flush();
+    expect(handlers.onState).toHaveBeenCalledWith(state);
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('reconnecting');
+  });
+
+  it('does not let a slow session check overwrite the snapshot of a reconnection that started after it', async () => {
+    const stale = { ...state, now: 0 };
+    let releaseCheck: () => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise((r) => { releaseCheck = () => r(json(stale)); }));
+    connectStream(handlers);
+    const es = FakeEventSource.last;
+    es.open();
+    es.fail();
+    es.open(); // reconnected before the check answered: this refresh fetches `state`
+    await flush();
+    releaseCheck();
+    await flush();
+    expect(handlers.onState.mock.calls).toEqual([[state]]);
+  });
+
+  it('still schedules a new stream when the browser gives up while a check is in flight', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let releaseCheck: () => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise((r) => { releaseCheck = () => r(json({}, 502)); }));
+    connectStream(handlers);
+    const es = FakeEventSource.last;
+    es.open();
+    es.fail();       // the check starts (fetch pending)
+    es.fail(false);  // then the browser stops retrying: no second check
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    releaseCheck();
+    await vi.advanceTimersByTimeAsync(STREAM_RETRY_MS);
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
+
+  describe('silence watchdog', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+
+    it('reconnects when no message arrives for 75 s (a half-open stream never errors)', async () => {
+      expect(STREAM_SILENCE_MS).toBe(75_000);
+      connectStream(handlers);
+      const es = FakeEventSource.last;
+      es.open();
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS - 1);
+      expect(FakeEventSource.instances).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(es.readyState).toBe(FakeEventSource.CLOSED);
+      expect(handlers.onStatus).toHaveBeenLastCalledWith('reconnecting');
+      expect(FakeEventSource.instances).toHaveLength(2);
+      FakeEventSource.last.open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handlers.onState).toHaveBeenCalledWith(state);
+      expect(handlers.onStatus).toHaveBeenLastCalledWith('live');
+    });
+
+    it('is reset by every message, heartbeats included', async () => {
+      connectStream(handlers);
+      const es = FakeEventSource.last;
+      es.open();
+      await vi.advanceTimersByTimeAsync(50_000);
+      es.send('agents', { type: 'agents', agents: [] });
+      await vi.advanceTimersByTimeAsync(50_000);
+      es.send('vps', { type: 'vps', vps: null });
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS - 1);
+      expect(FakeEventSource.instances).toHaveLength(1);
+      expect(handlers.onStatus).not.toHaveBeenCalledWith('reconnecting');
+    });
+
+    it('is not armed while the stream is down, nor after stop', async () => {
+      const stop = connectStream(handlers);
+      const es = FakeEventSource.last;
+      es.open();
+      es.fail();
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS * 2);
+      expect(FakeEventSource.instances).toHaveLength(1); // the browser's own retry is in charge
+      es.open();
+      await vi.advanceTimersByTimeAsync(0);
+      stop();
+      await vi.advanceTimersByTimeAsync(STREAM_SILENCE_MS * 2);
+      expect(FakeEventSource.instances).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });

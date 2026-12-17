@@ -7,6 +7,7 @@ import { hashPassword } from '../../server/auth/password.js';
 import { SessionStore } from '../../server/auth/sessions.js';
 import { EventStore } from '../../server/agents/store.js';
 import { Hub } from '../../server/agents/hub.js';
+import { ACTIVITY_LIMIT } from '../../server/stream.js';
 import type { DashboardState } from '../../shared/types.js';
 
 const PASSWORD = 'correct horse battery staple';
@@ -96,11 +97,12 @@ describe('GET /api/state', () => {
     expect(s.links).toEqual([{ title: 'T', links: [] }]);
   });
 
-  it('lists live agents and activity (newest first, only for listed sessions, max 50)', async () => {
+  it('lists live agents and activity (newest first, only for listed sessions, max ACTIVITY_LIMIT)', async () => {
+    expect(ACTIVITY_LIMIT).toBe(200); // the page shows 50 visible lines and hides PostToolUse & co.
     const now = Date.now();
-    await postEvent({ session_id: 'live', ts: now - 60_000 });
-    for (let i = 0; i < 60; i++) {
-      await postEvent({ session_id: 'live', event: 'PreToolUse', ts: now - 50_000 + i, tool: 'Bash', target: `c${i}`, tool_use_id: `t${i}`, prompt: undefined });
+    await postEvent({ session_id: 'live', ts: now - 300_000 });
+    for (let i = 0; i < ACTIVITY_LIMIT + 10; i++) {
+      await postEvent({ session_id: 'live', event: 'PreToolUse', ts: now - 250_000 + i, tool: 'Bash', target: `c${i}`, tool_use_id: `t${i}`, prompt: undefined });
     }
     // An ended session is not in `agents`, so its events stay out of `activity`.
     await postEvent({ session_id: 'gone', ts: now - 30_000 });
@@ -109,11 +111,11 @@ describe('GET /api/state', () => {
     const s = (await (await app.request('/api/state', { headers: { cookie } })).json()) as DashboardState;
     expect(s.agents.map((a) => a.sessionId)).toEqual(['live']);
     expect(s.agents[0]!.status).toBe('working');
-    expect(s.activity).toHaveLength(50);
+    expect(s.activity).toHaveLength(ACTIVITY_LIMIT);
     expect(new Set(s.activity.map((e) => e.sessionId))).toEqual(new Set(['live']));
     const ts = s.activity.map((e) => e.ts);
     expect(ts).toEqual([...ts].sort((a, b) => b - a));
-    expect(s.activity[0]!.target).toBe('c59');
+    expect(s.activity[0]!.target).toBe(`c${ACTIVITY_LIMIT + 9}`);
   });
 });
 
@@ -202,20 +204,38 @@ describe('GET /api/stream', () => {
     await reader.cancel();
   });
 
-  it('sends a ping comment every 25 s', async () => {
+  it('sends an agents heartbeat (no id, no event) every 25 s', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const res = await app.request('/api/stream', { headers: { cookie } });
     const reader = res.body!.getReader();
     await readUntil(reader, (t) => t.includes(': connected'));
     await vi.advanceTimersByTimeAsync(24_999);
     let early = '';
-    const pending = readUntil(reader, (t) => { early = t; return t.includes(': ping'); });
+    const pending = readUntil(reader, (t) => { early = t; return t.includes('event: agents') && t.includes('\n\n', t.indexOf('data:')); });
     await vi.advanceTimersByTimeAsync(0);
-    expect(early).not.toContain(': ping');
+    expect(early).not.toContain('event: agents');
     await vi.advanceTimersByTimeAsync(1);
-    expect(await pending).toContain(': ping');
+    const text = await pending;
+    expect(text).not.toMatch(/^id:/m);
+    expect(text).not.toContain(': ping');
+    expect(JSON.parse(/^data: (.*)$/m.exec(text)![1]!)).toEqual({ type: 'agents', agents: [] });
     await reader.cancel();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('heartbeat recomputes sessions: a working agent silent for 10 min turns idle without any new event', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Last tool call 11 min ago and no Stop: the agent crashed or the hook was lost.
+    await postEvent({ session_id: 'crashed', event: 'PreToolUse', ts: Date.now() - 11 * 60_000, tool: 'Bash', prompt: undefined });
+    const res = await app.request('/api/stream', { headers: { cookie } });
+    const reader = res.body!.getReader();
+    await readUntil(reader, (t) => t.includes(': connected'));
+    const pending = readUntil(reader, (t) => t.includes('event: agents') && t.includes('\n\n', t.indexOf('data:')));
+    await vi.advanceTimersByTimeAsync(25_000);
+    const data = JSON.parse(/^data: (.*)$/m.exec(await pending)![1]!);
+    expect(data.event).toBeUndefined();
+    expect(data.agents).toEqual([expect.objectContaining({ sessionId: 'crashed', status: 'idle' })]);
+    await reader.cancel();
   });
 });

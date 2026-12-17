@@ -70,7 +70,7 @@ describe('App', () => {
   });
 
   it('keeps the data on a stream drop, re-fetches the state on reconnect, and goes to login on 401', async () => {
-    document.title = 'kevin@hub';
+    document.title = 'titre initial';
     let current: DashboardState | 'unauthorized' = state;
     const fetchMock = vi.fn(async () =>
       current === 'unauthorized' ? json({ error: 'unauthorized' }, 401) : json(current));
@@ -102,6 +102,6 @@ describe('App', () => {
     expect(await screen.findByLabelText('Mot de passe')).toBeTruthy();
     expect(window.location.pathname).toBe('/login');
     expect(es.readyState).toBe(FakeEventSource.CLOSED);
-    expect(document.title).toBe('kevin@hub');
+    expect(document.title).toBe('titre initial');
   });
 });

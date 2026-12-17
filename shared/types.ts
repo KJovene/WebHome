@@ -31,7 +31,8 @@ export interface DashboardState {
   links: LinkGroup[];
 }
 export type StreamMessage =
-  | { type: 'agents'; agents: AgentSession[]; event: AgentEvent }
+  // `event` absent: the stream's 25 s heartbeat, sessions recomputed with no new event.
+  | { type: 'agents'; agents: AgentSession[]; event?: AgentEvent }
   | { type: 'vps'; vps: VpsSnapshot }
   | { type: 'monitors'; monitors: MonitorStatus[] | null }
   | { type: 'news'; news: DashboardState['news']; feedErrors: string[] };

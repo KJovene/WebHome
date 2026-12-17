@@ -7,7 +7,7 @@ import { createApp } from '../../server/app.js';
 import { loadConfig } from '../../server/config.js';
 import { openDb } from '../../server/db.js';
 
-const INDEX = '<!doctype html><title>kevin@hub</title>';
+const INDEX = '<!doctype html><title>WebHome</title>';
 let webRoot: string;
 let db: Database;
 

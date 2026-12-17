@@ -4,7 +4,7 @@ import type { EventStore } from './agents/store.js';
 import type { SessionStore } from './auth/sessions.js';
 import type { Hub } from './agents/hub.js';
 import { computeSessions } from '../shared/agents.js';
-import type { DashboardState, LinkGroup, MonitorStatus, VpsSnapshot } from '../shared/types.js';
+import type { DashboardState, LinkGroup, MonitorStatus, StreamMessage, VpsSnapshot } from '../shared/types.js';
 
 export interface StateProviders {
   vps(): VpsSnapshot | null;
@@ -21,8 +21,9 @@ export const defaultProviders: StateProviders = {
   links: () => [],
 };
 
-export const ACTIVITY_LIMIT = 50;
-export const PING_INTERVAL_MS = 25_000;
+/** Generous: the page shows 50 visible lines and hides some events (PostToolUse, idle_prompt…). */
+export const ACTIVITY_LIMIT = 200;
+export const HEARTBEAT_INTERVAL_MS = 25_000;
 
 interface StreamDeps {
   events: EventStore;
@@ -66,15 +67,17 @@ export function createStreamRoutes({ events, hub, providers, requireSession, ses
 
       // Writes are chained so concurrent publishes never interleave on the wire.
       let chain: Promise<unknown> = Promise.resolve();
-      off = hub.subscribe((m) => {
+      const send = (m: StreamMessage) => {
         chain = chain
           .then(() => stream.writeSSE({
             event: m.type,
             data: JSON.stringify(m),
-            ...(m.type === 'agents' && { id: String(m.event.id) }),
+            ...(m.type === 'agents' && m.event && { id: String(m.event.id) }),
           }))
           .catch(() => {});
-      });
+        return chain;
+      };
+      off = hub.subscribe(send);
 
       // Flush headers right away so clients see the stream as open.
       await stream.write(': connected\n\n');
@@ -82,12 +85,15 @@ export function createStreamRoutes({ events, hub, providers, requireSession, ses
       // The stream outlives the request that authenticated it, so re-check on every tick.
       while (!stream.aborted) {
         let timer: NodeJS.Timeout | undefined;
-        const tick = new Promise<void>((resolve) => { timer = setTimeout(resolve, PING_INTERVAL_MS); });
+        const tick = new Promise<void>((resolve) => { timer = setTimeout(resolve, HEARTBEAT_INTERVAL_MS); });
         await Promise.race([tick, aborted]);
         clearTimeout(timer);
         if (stream.aborted) break;
         if (!sessions.validate(sessionId)) break;
-        await stream.write(': ping\n\n').catch(() => {});
+        // Heartbeat as a named event (comments are invisible to EventSource), with sessions
+        // recomputed so a silent agent falls back to idle on the page without any new event.
+        const now = Date.now();
+        await send({ type: 'agents', agents: computeSessions(events.forActiveSessions(now), now) });
       }
       unsubscribe();
     }),

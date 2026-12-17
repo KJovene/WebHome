@@ -87,6 +87,22 @@ describe('agents layout (App)', () => {
     expect(within(root.querySelector('.area-activity')!).getByText('npm test 5')).toBeTruthy();
   });
 
+  it('applies a heartbeat (agents without event): sessions replaced, activity untouched', async () => {
+    const root = await renderApp(baseState({ agents: [session()], activity: [event(1)] }));
+    expect(root.dataset.agents).toBe('on');
+    const es = FakeEventSource.last;
+    act(() => {
+      es.open();
+      es.send('agents', { type: 'agents', agents: [session({ toolCount: 99 })] });
+    });
+    expect(screen.getByText('99 outils')).toBeTruthy();
+    expect(root.querySelectorAll('.area-activity li')).toHaveLength(1);
+
+    // The server recomputed: silent for 10 min with no Stop, the agent is idle since long ago.
+    act(() => { es.send('agents', { type: 'agents', agents: [session({ status: 'idle', idleSince: NOW - 11 * MIN })] }); });
+    expect(root.dataset.agents).toBe('off');
+  });
+
   it('prepends new events, ignores replays and keeps the last 50', async () => {
     const activity = Array.from({ length: 50 }, (_, i) => event(50 - i));
     const root = await renderApp(baseState({ agents: [session()], activity }));
@@ -174,8 +190,10 @@ describe('AgentsPanel', () => {
 });
 
 describe('ActivityFeed', () => {
+  const S1 = new Set(['s1']);
+
   it('describes each kind of event in French and hides PostToolUse duplicates', () => {
-    render(<ActivityFeed events={[
+    render(<ActivityFeed sessionIds={S1} events={[
       event(6, { event: 'Stop', tool: undefined, target: undefined }),
       event(5, { event: 'Notification', notificationType: 'permission_prompt', message: 'Claude needs your permission', tool: undefined, target: undefined }),
       event(4, { event: 'PostToolUse', tool: 'Bash', target: 'post' }),
@@ -192,10 +210,37 @@ describe('ActivityFeed', () => {
     expect(screen.getAllByText('WebHome')).toHaveLength(5);
   });
 
+  it('shows 50 visible lines: hidden events and other sessions do not use up the window', () => {
+    const events: AgentEvent[] = [];
+    for (let i = 120; i >= 1; i--) {
+      events.push(event(i, i % 2 ? { event: 'PreToolUse', target: `cmd ${i}` } : { event: 'PostToolUse', target: `post ${i}` }));
+    }
+    events.push(...Array.from({ length: 30 }, (_, i) => event(1000 + i, { sessionId: 'other', target: `autre ${i}` })));
+    events.sort((a, b) => b.ts - a.ts);
+    const { container } = render(<ActivityFeed sessionIds={S1} events={events} />);
+    const lines = container.querySelectorAll('li');
+    expect(lines).toHaveLength(50);
+    expect(lines[0]!.textContent).toContain('cmd 119');
+    expect(lines[49]!.textContent).toContain('cmd 21');
+    expect(container.textContent).not.toContain('post');
+    expect(container.textContent).not.toContain('autre');
+  });
+
+  it('does not fade in lines it already knew, even from sessions that were not shown', () => {
+    const old = event(1, { sessionId: 's2', target: 'ancien' });
+    const { rerender, container } = render(<ActivityFeed sessionIds={new Set()} events={[old]} />);
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    // s2 shows up again with one new event: only that one fades in.
+    rerender(<ActivityFeed sessionIds={new Set(['s2'])} events={[event(2, { sessionId: 's2', target: 'neuf' }), old]} />);
+    const lines = [...container.querySelectorAll('li')];
+    expect(lines.map((l) => [l.textContent?.includes('neuf'), l.classList.contains('is-new')]))
+      .toEqual([[true, true], [false, false]]);
+  });
+
   it('marks only events that arrive after the first render as new (fade-in)', () => {
-    const { rerender, container } = render(<ActivityFeed events={[event(1)]} />);
+    const { rerender, container } = render(<ActivityFeed sessionIds={S1} events={[event(1)]} />);
     expect(container.querySelectorAll('.is-new')).toHaveLength(0);
-    rerender(<ActivityFeed events={[event(2), event(1)]} />);
+    rerender(<ActivityFeed sessionIds={S1} events={[event(2), event(1)]} />);
     const fresh = container.querySelectorAll('.is-new');
     expect(fresh).toHaveLength(1);
     expect(fresh[0]!.textContent).toContain('npm test 2');

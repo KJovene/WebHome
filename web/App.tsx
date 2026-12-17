@@ -26,7 +26,8 @@ const NEWS_COLUMNS = [
   { key: 'cyber', title: 'cyber' },
 ] as const;
 
-const ACTIVITY_LIMIT = 50;
+/** Events kept client-side; the feed shows the last 50 visible lines among them. */
+const ACTIVITY_BUFFER = 200;
 /** How often "shown" is re-evaluated, so a finished turn's 60 s linger ends without a new event. */
 const SHOWN_CHECK_MS = 5000;
 
@@ -35,9 +36,9 @@ const newestFirst = (a: AgentEvent, b: AgentEvent) => b.ts - a.ts || b.id - a.id
 function applyMessage(s: DashboardState, m: StreamMessage): DashboardState {
   switch (m.type) {
     case 'agents': {
-      const known = s.activity.some((e) => e.id === m.event.id);
-      const activity = known ? s.activity : [m.event, ...s.activity].sort(newestFirst).slice(0, ACTIVITY_LIMIT);
-      return { ...s, agents: m.agents, activity };
+      const e = m.event; // absent on the server's heartbeat
+      if (!e || s.activity.some((a) => a.id === e.id)) return { ...s, agents: m.agents };
+      return { ...s, agents: m.agents, activity: [e, ...s.activity].sort(newestFirst).slice(0, ACTIVITY_BUFFER) };
     }
     case 'vps':
       return { ...s, vps: m.vps };
@@ -81,10 +82,7 @@ function Dashboard({ initial, onLogout, onUnauthorized }: DashboardProps) {
   const lastShown = useRef<AgentSession[]>(shown);
   if (agentsOn) lastShown.current = shown;
   const displayed = agentsOn ? shown : lastShown.current;
-  const activity = useMemo(() => {
-    const ids = new Set(displayed.map((s) => s.sessionId));
-    return state.activity.filter((e) => ids.has(e.sessionId));
-  }, [displayed, state.activity]);
+  const displayedIds = useMemo(() => new Set(displayed.map((s) => s.sessionId)), [displayed]);
 
   // Declared first so it captures the page title before the next effect replaces it.
   useEffect(() => {
@@ -105,7 +103,7 @@ function Dashboard({ initial, onLogout, onUnauthorized }: DashboardProps) {
         <AgentsPanel sessions={displayed} now={now} />
       </section>
       <section className="area area-activity" aria-label="Fil d'activité" aria-hidden={agentsOn ? undefined : true} inert={!agentsOn}>
-        <ActivityFeed events={activity} />
+        <ActivityFeed events={state.activity} sessionIds={displayedIds} />
       </section>
 
       {/* Placeholders until Task 12 (news columns). */}
