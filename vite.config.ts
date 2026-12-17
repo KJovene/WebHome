@@ -1,0 +1,23 @@
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+// Same PORT as the API server (`PORT=3001 npm run dev` moves both).
+const apiPort = process.env.PORT ?? '3000';
+
+export default defineConfig({
+  root: 'web',
+  plugins: [react()],
+  build: {
+    // Next to the server's compiled output (dist/server, dist/shared); the server serves it.
+    outDir: '../dist/web',
+    emptyOutDir: true,
+    // Strict CSP (script-src 'self'): no inline preload polyfill, no data: URIs for assets.
+    modulePreload: { polyfill: false },
+    assetsInlineLimit: 0,
+  },
+  server: {
+    port: 5173,
+    strictPort: true,
+    proxy: { '/api': { target: `http://localhost:${apiPort}` } },
+  },
+});

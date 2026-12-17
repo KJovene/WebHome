@@ -1,5 +1,7 @@
+import { join } from 'node:path';
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
+import { serveStatic } from '@hono/node-server/serve-static';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { createAuth } from './auth/routes.js';
@@ -18,6 +20,8 @@ export interface AppDeps {
   sessions?: SessionStore;
   /** Snapshot data sources; empty stubs until the pollers are wired. */
   providers?: StateProviders;
+  /** Built front (Vite output) to serve with an SPA fallback; omitted in dev, where Vite serves it. */
+  webRoot?: string;
 }
 
 const CSP =
@@ -63,5 +67,33 @@ export function createApp(deps: AppDeps): Hono {
   }));
   // Later tasks mount route modules here and guard them with auth.requireSession.
 
+  if (deps.webRoot) mountWeb(app, deps.webRoot);
+
   return app;
+}
+
+const isApi = (path: string) => path === '/api' || path.startsWith('/api/');
+
+/**
+ * Public static front: the HTML shell and bundles hold no data (everything comes from /api,
+ * which requires a session). Unknown non-API GET paths get index.html (client-side routes).
+ */
+function mountWeb(app: Hono, root: string): void {
+  const files = serveStatic({
+    root,
+    onFound: (path, c) => {
+      const hashed = path.startsWith(join(root, 'assets/'));
+      c.header('Cache-Control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
+    },
+  });
+  const shell = serveStatic({
+    root,
+    path: 'index.html',
+    onFound: (_path, c) => { c.header('Cache-Control', 'no-cache'); },
+  });
+
+  app.get('*', (c, next) => (isApi(c.req.path) ? next() : files(c, next)));
+  // A missing bundle must 404, not return HTML the browser would try to run.
+  app.get('*', (c, next) =>
+    isApi(c.req.path) || c.req.path.startsWith('/assets/') ? next() : shell(c, next));
 }

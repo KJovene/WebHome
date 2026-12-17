@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { EventStore } from './agents/store.js';
 import { Hub } from './agents/hub.js';
@@ -36,8 +37,10 @@ const sessions = new SessionStore(db);
 const sampler = new VpsSampler({ diskPath: config.dataDir });
 const kuma = new KumaPoller(config.kumaUrl, config.kumaApiKey);
 const feeds = new FeedPoller(db, feedConfigs);
+// dist/server/index.js -> dist/web (Vite output). In dev, Vite serves the front on :5173.
+const webRoot = config.production ? fileURLToPath(new URL('../web', import.meta.url)) : undefined;
 const app = createApp({
-  config, db, hub, events, sessions,
+  config, db, hub, events, sessions, webRoot,
   providers: {
     ...defaultProviders,
     vps: () => sampler.latest(),
