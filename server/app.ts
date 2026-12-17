@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
+import { createAuth } from './auth/routes.js';
 
 export interface AppDeps {
   config: Config;
@@ -28,7 +29,7 @@ const securityHeaders = secureHeaders({
   xXssProtection: false,
 });
 
-export function createApp(_deps: AppDeps): Hono {
+export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
 
   app.use('*', async (c, next) => {
@@ -39,7 +40,9 @@ export function createApp(_deps: AppDeps): Hono {
 
   app.get('/api/health', (c) => c.json({ ok: true }));
 
-  // Later tasks mount route modules here: app.route('/api', authRoutes(deps)), ...
+  const auth = createAuth(deps);
+  app.route('/api', auth.routes);
+  // Later tasks mount route modules here and guard them with auth.requireSession.
 
   return app;
 }

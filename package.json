@@ -11,10 +11,12 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server/index.js",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "hash-password": "tsx server/scripts/hash-password.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
+    "@node-rs/argon2": "^2.2.2",
     "better-sqlite3": "^13.2.0",
     "hono": "^5.0.3"
   },
