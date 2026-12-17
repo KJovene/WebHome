@@ -7,9 +7,13 @@ import { createApp } from './app.js';
 import { SessionStore } from './auth/sessions.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
+import { every } from './jobs.js';
+import { defaultProviders } from './stream.js';
+import { VpsSampler } from './vps/metrics.js';
 
 const HOUR_MS = 3_600_000;
 const EVENT_RETENTION_MS = 48 * HOUR_MS;
+const VPS_INTERVAL_MS = 10_000;
 
 const config = loadConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
@@ -19,13 +23,48 @@ const db = openDb(join(config.dataDir, 'webhome.db'));
 const hub = new Hub();
 const events = new EventStore(db);
 const sessions = new SessionStore(db);
-const app = createApp({ config, db, hub, events, sessions });
 
-setInterval(() => {
+const sampler = new VpsSampler({ diskPath: config.dataDir });
+const app = createApp({ config, db, hub, events, sessions, providers: { ...defaultProviders, vps: () => sampler.latest() } });
+
+const purge = (): void => {
   events.purgeOlderThan(EVENT_RETENTION_MS);
   sessions.purgeExpired();
-}, HOUR_MS).unref();
+};
 
-serve({ fetch: app.fetch, port: config.port }, (info) => {
+let vpsFailureLogged = false;
+async function sampleVps(): Promise<void> {
+  try {
+    hub.publish({ type: 'vps', vps: await sampler.sample() });
+  } catch (err) {
+    // No /proc (e.g. running on macOS): stay quiet after the first notice, latest() remains null.
+    if (!vpsFailureLogged) {
+      vpsFailureLogged = true;
+      console.error('VPS sampling unavailable:', err instanceof Error ? err.message : err);
+    }
+  }
+}
+
+try { purge(); } catch (err) { console.error('[boot:purge]', err); }
+void sampleVps();
+const jobs = [every(HOUR_MS, 'purge', purge), every(VPS_INTERVAL_MS, 'vps', sampleVps)];
+
+const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`WebHome listening on :${info.port}`);
 });
+
+let shuttingDown = false;
+function shutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`${signal} received, shutting down`);
+  for (const job of jobs) job.stop();
+  server.close((err) => {
+    if (err) console.error('[shutdown:server]', err);
+    try { db.close(); } catch (e) { console.error('[shutdown:db]', e); }
+    process.exit(0);
+  });
+  (server as { closeAllConnections?: () => void }).closeAllConnections?.(); // long-lived SSE streams would otherwise block close()
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
