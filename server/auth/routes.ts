@@ -14,6 +14,8 @@ const LOGIN_MAX_BYTES = 4 * 1024;
 export interface Auth {
   routes: Hono;
   requireSession: MiddlewareHandler;
+  /** Same store the middleware validates against (for long-lived connections to re-check). */
+  sessions: SessionStore;
 }
 
 export function createAuth({ config, db, sessions: injected }: AppDeps): Auth {
@@ -36,6 +38,7 @@ export function createAuth({ config, db, sessions: injected }: AppDeps): Auth {
   const requireSession: MiddlewareHandler = async (c, next) => {
     const id = await sessionId(c);
     if (!id || !sessions.validate(id)) return c.json({ error: 'unauthorized' }, 401);
+    c.set('sessionId' as never, id as never);
     if (!sessions.isShared(id)) {
       // Keep the browser cookie's lifetime sliding in step with the server-side expiry.
       await setSignedCookie(c, COOKIE, id, config.sessionSecret, cookieOptions(SLIDING_MS / 1000));
@@ -88,5 +91,5 @@ export function createAuth({ config, db, sessions: injected }: AppDeps): Auth {
 
   routes.get('/me', requireSession, (c) => c.json({ ok: true }));
 
-  return { routes, requireSession };
+  return { routes, requireSession, sessions };
 }

@@ -59,7 +59,7 @@ export function createApp(deps: AppDeps): Hono {
   // Public route, authenticated by the Bearer agent token instead of the session cookie.
   app.route('/api', createEventRoutes({ config: deps.config, events, hub }));
   app.route('/api', createStreamRoutes({
-    events, hub, providers: deps.providers ?? defaultProviders, requireSession: auth.requireSession,
+    events, hub, providers: deps.providers ?? defaultProviders, requireSession: auth.requireSession, sessions: auth.sessions,
   }));
   // Later tasks mount route modules here and guard them with auth.requireSession.
 

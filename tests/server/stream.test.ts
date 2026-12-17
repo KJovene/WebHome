@@ -4,6 +4,7 @@ import { createApp } from '../../server/app.js';
 import { loadConfig } from '../../server/config.js';
 import { openDb } from '../../server/db.js';
 import { hashPassword } from '../../server/auth/password.js';
+import { SessionStore } from '../../server/auth/sessions.js';
 import { EventStore } from '../../server/agents/store.js';
 import { Hub } from '../../server/agents/hub.js';
 import type { DashboardState } from '../../shared/types.js';
@@ -116,8 +117,61 @@ describe('GET /api/state', () => {
   });
 });
 
+describe('GET /api/stream session lifetime', () => {
+  const open = async (opts: { shared?: boolean } = {}) => {
+    let now = Date.now();
+    const sessions = new SessionStore(db, () => now);
+    const { id } = sessions.create(opts.shared ?? false);
+    const a = createApp({
+      config: { ...loadConfig({ NODE_ENV: 'test', AGENT_TOKEN: TOKEN }), loginPasswordHash: hash },
+      db, hub, events: store, sessions,
+    });
+    const login = await a.request('/api/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: PASSWORD, shared: true }),
+    });
+    const c = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+    void id;
+    return { a, c, advance: (ms: number) => { now += ms; } };
+  };
+  const ends = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+    for (;;) { const r = await reader.read(); if (r.done) return true; }
+  };
+
+  it('ends the stream at the next tick once the session has expired', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { a, c, advance } = await open();
+    const res = await a.request('/api/stream', { headers: { cookie: c } });
+    const reader = res.body!.getReader();
+    await readUntil(reader, (t) => t.includes(': connected'));
+    advance(13 * 3_600_000); // login used shared=true: 12 h cap
+    const done = ends(reader);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(await done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('ends the stream at the next tick after POST /api/logout-all', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { a, c } = await open();
+    const res = await a.request('/api/stream', { headers: { cookie: c } });
+    const reader = res.body!.getReader();
+    await readUntil(reader, (t) => t.includes(': connected'));
+    expect((await a.request('/api/logout-all', { method: 'POST', headers: { cookie: c } })).status).toBe(204);
+    const done = ends(reader);
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(await done).toBe(true);
+  });
+});
+
 describe('GET /api/stream', () => {
   it('emits an agents message (with id) after an event is posted, then unsubscribes on cancel', async () => {
+    const unsubscribed = vi.fn();
+    const realSubscribe = hub.subscribe.bind(hub);
+    vi.spyOn(hub, 'subscribe').mockImplementation((fn) => {
+      const off = realSubscribe(fn);
+      return () => { unsubscribed(); off(); };
+    });
     const res = await app.request('/api/stream', { headers: { cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/event-stream');
@@ -134,9 +188,7 @@ describe('GET /api/stream', () => {
     expect(block).toContain(`id: ${data.event.id}`);
 
     await reader.cancel();
-    // After cancel, publishing must not throw and the subscriber is gone.
-    await new Promise((r) => setTimeout(r, 10));
-    expect(() => hub.publish({ type: 'monitors', monitors: null })).not.toThrow();
+    await vi.waitFor(() => expect(unsubscribed).toHaveBeenCalledTimes(1));
   });
 
   it('forwards other message types without an id', async () => {
@@ -156,7 +208,10 @@ describe('GET /api/stream', () => {
     const reader = res.body!.getReader();
     await readUntil(reader, (t) => t.includes(': connected'));
     await vi.advanceTimersByTimeAsync(24_999);
-    const pending = readUntil(reader, (t) => t.includes(': ping'));
+    let early = '';
+    const pending = readUntil(reader, (t) => { early = t; return t.includes(': ping'); });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(early).not.toContain(': ping');
     await vi.advanceTimersByTimeAsync(1);
     expect(await pending).toContain(': ping');
     await reader.cancel();
