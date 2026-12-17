@@ -107,7 +107,7 @@ Kevin a choisi **A** le 2026-12-17.
 ```
 
 **Décision du constructeur sur la pile** (à confirmer, voir §11) : TypeScript partout ;
-serveur **Hono** sur Node 22 ; front **React + Vite** ; **SQLite** via `better-sqlite3` (comme
+serveur **Hono** sur Node 24 (même image que CyberLab) ; front **React + Vite** ; **SQLite** via `better-sqlite3` (comme
 CyberLab) ; tests **Vitest**. Un seul `package.json` (ou workspace simple `server/` + `web/`),
 au choix du constructeur.
 
@@ -215,13 +215,14 @@ Les liens d'admin portent un petit badge « VPN ».
   délai 10 s par flux, respect de `ETag` / `Last-Modified`), les normalise
   (titre, lien, source, date) et les met en cache en base. Un flux en erreur garde ses derniers
   articles et affiche une petite icône d'avertissement sur sa source.
-- Les sources sont dans `config/feeds.json`. **Proposition v1 (choix du concepteur, URL à
-  vérifier par le constructeur ; remplacer une source dont le flux n'existe pas)** :
+- Les sources sont dans `config/feeds.json`. Flux vérifiés le 2026-12-17 (BWF, Badminton
+  Planet, Badminton Europe, L'Équipe et FFBaD n'ont pas de flux utilisable : vide, 403 ou
+  absent ; remplacés par des recherches Google Actualités) :
 
 | Colonne (couleur) | Sources |
 |---|---|
-| Badminton (vert) | BWF (bwfbadminton.com), Badzine, Badminton Planet, FFBaD (actualités) |
-| Dev web (bleu) | Smashing Magazine, CSS-Tricks, web.dev / Chrome for Developers, Hacker News (front page via hnrss.org, ≥ 150 points), Korben |
+| Badminton (vert) | Badzine, Google Actualités « badminton » (FR), Google News « badminton BWF » (EN) |
+| Dev web (bleu) | Smashing Magazine, CSS-Tricks, web.dev, Chrome for Developers, Hacker News (≥ 150 points via hnrss.org), Korben |
 | Cyber (mauve) | CERT-FR (alertes + avis), The Hacker News, BleepingComputer, Zataz |
 
 - Affichage : les 8 derniers titres par colonne, toutes sources mélangées par date, avec le
