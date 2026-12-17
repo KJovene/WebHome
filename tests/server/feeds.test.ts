@@ -53,6 +53,17 @@ describe('parseFeed', () => {
     expect(parseFeed(xml, 'devweb', 'S')[0]!.title).toHaveLength(300);
   });
 
+  it('decodes the full HTML named-entity set', () => {
+    const xml = '<rss><channel><item><title>&euro; &ocirc; &icirc; &uuml; &copy; &trade;</title><link>https://e.com/1</link></item></channel></rss>';
+    expect(parseFeed(xml, 'devweb', 'S')[0]!.title).toBe('€ ô î ü © ™');
+  });
+
+  it('accepts a CDATA body quoting <!ENTITY but rejects a real DOCTYPE entity', () => {
+    const xml = '<?xml version="1.0"?><rss><channel><item><title>XXE</title><link>https://e.com/x</link><description><![CDATA[<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]>]]></description></item></channel></rss>';
+    expect(parseFeed(xml, 'cyber', 'S')).toHaveLength(1);
+    expect(() => parseFeed(fx('entity-bomb.xml'), 'cyber', 'S')).toThrow(/entity/i);
+  });
+
   it('throws on malformed XML, non-feeds and entity declarations', () => {
     expect(() => parseFeed(fx('malformed.xml'), 'devweb', 'S')).toThrow();
     expect(() => parseFeed('<html><body/></html>', 'devweb', 'S')).toThrow(/RSS or Atom/);
@@ -148,6 +159,84 @@ describe('FeedPoller', () => {
     expect(news.devweb).toHaveLength(50);
     expect(news.devweb[0]!.title).toBe('t59');
     expect(news.devweb.at(-1)!.title).toBe('t10');
+  });
+});
+
+describe('FeedPoller isolation and limits', () => {
+  let db: Db;
+  beforeEach(() => { db = openDb(':memory:'); vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  const asFetch = (f: unknown): typeof fetch => f as typeof fetch;
+
+  it('prunes a Google feed to 50 even when every item has another publisher', async () => {
+    const feed: FeedConfig = { category: 'badminton', source: 'Google Actualités', url: 'https://g.test/rss' };
+    const items = Array.from({ length: 60 }, (_, i) =>
+      `<item><title>t${i}</title><link>https://g.test/a${i}</link><pubDate>${new Date(Date.UTC(2026, 0, 1, 0, i)).toUTCString()}</pubDate><source url="https://p${i}.fr">Pub ${i}</source></item>`).join('');
+    const poller = new FeedPoller(db, [feed], asFetch(async () => xmlRes(`<rss><channel>${items}</channel></rss>`)));
+    await poller.refreshAll();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM feed_items').get()).toEqual({ n: 50 });
+  });
+
+  it('a publisher named like another feed does not prune that feed', async () => {
+    const real: FeedConfig = { category: 'badminton', source: 'Badzine', url: 'https://b.test/rss' };
+    const goog: FeedConfig = { category: 'badminton', source: 'Google', url: 'https://g.test/rss' };
+    const many = Array.from({ length: 60 }, (_, i) =>
+      `<item><title>g${i}</title><link>https://g.test/${i}</link><pubDate>${new Date(Date.UTC(2026, 5, 1, 0, i)).toUTCString()}</pubDate><source url="https://x.fr">Badzine</source></item>`).join('');
+    const poller = new FeedPoller(db, [real, goog], asFetch(async (u: string) =>
+      xmlRes(u === real.url ? fx('rss.xml') : `<rss><channel>${many}</channel></rss>`)));
+    await poller.refreshAll();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM feed_items WHERE feed_url = ?').get(real.url)).toEqual({ n: 2 });
+  });
+
+  it('keeps each feed\'s own row and category for a shared link, shown once', async () => {
+    const hn: FeedConfig = { category: 'devweb', source: 'Hacker News', url: 'https://hn.test/rss' };
+    const bc: FeedConfig = { category: 'cyber', source: 'BleepingComputer', url: 'https://bc.test/rss' };
+    const body = (t: string) => `<rss><channel><item><title>${t}</title><link>https://shared.test/post</link><pubDate>Wed, 16 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>`;
+    let bcCalls = 0;
+    const poller = new FeedPoller(db, [hn, bc], asFetch(async (u: string) => {
+      if (u === bc.url) return bcCalls++ === 0 ? xmlRes(body('Cyber view'), { ETag: '"1"' }) : new Response(null, { status: 304 });
+      return xmlRes(body('HN view'));
+    }));
+    await poller.refreshAll();
+    await poller.refreshAll();
+    const { news } = poller.snapshot(14);
+    expect(news.devweb.map((i) => [i.source, i.title])).toEqual([['Hacker News', 'HN view']]);
+    expect(news.cyber.map((i) => [i.source, i.title])).toEqual([['BleepingComputer', 'Cyber view']]);
+  });
+
+  it('dedupes the same link across feeds of one category', async () => {
+    const a: FeedConfig = { category: 'devweb', source: 'A', url: 'https://a.test/f' };
+    const b: FeedConfig = { category: 'devweb', source: 'B', url: 'https://b.test/f' };
+    const poller = new FeedPoller(db, [a, b], asFetch(async () => xmlRes(fx('rss.xml'))));
+    await poller.refreshAll();
+    expect(poller.snapshot(14).news.devweb).toHaveLength(2);
+  });
+
+  it('rejects an oversized streamed body, others unaffected', async () => {
+    const big = new ReadableStream<Uint8Array>({
+      pull(c) { c.enqueue(new Uint8Array(1_000_000).fill(32)); },
+    });
+    const poller = new FeedPoller(db, [feedA, feedB], asFetch(async (u: string) =>
+      u === feedA.url ? new Response(big, { status: 200 }) : xmlRes(fx('rss.xml'))));
+    await poller.refreshAll();
+    const { news, feedErrors } = poller.snapshot(14);
+    expect(feedErrors).toEqual(['A']);
+    expect(news.devweb).toHaveLength(2);
+  });
+
+  it('rejects an oversized Content-Length without reading the body', async () => {
+    const read = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ pull() { read(); } }, { highWaterMark: 0 });
+    const res = new Response(body, { status: 200, headers: { 'Content-Length': '99999999' } });
+    const poller = new FeedPoller(db, [feedA], asFetch(async () => res));
+    await poller.refreshAll();
+    expect(poller.snapshot(14).feedErrors).toEqual(['A']);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('marks a 200 HTML body as an error', async () => {
+    const poller = new FeedPoller(db, [feedA], asFetch(async () => xmlRes('<!doctype html><html><body>Login</body></html>')));
+    await poller.refreshAll();
+    expect(poller.snapshot(14).feedErrors).toEqual(['A']);
   });
 });
 

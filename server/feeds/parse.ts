@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { decodeHTML } from 'entities';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { FeedItem, NewsCategory } from '../../shared/types.js';
 
@@ -16,26 +17,10 @@ const parser = new XMLParser({
   isArray: (name) => name === 'item' || name === 'entry' || name === 'link',
 });
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
-  hellip: '…', ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
-  laquo: '«', raquo: '»', eacute: 'é', egrave: 'è', agrave: 'à', ecirc: 'ê', ccedil: 'ç',
-};
-
-/** Single pass, so `&amp;lt;` becomes the text `&lt;`, never `<`. */
-function decodeEntities(s: string): string {
-  return s.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]{1,10}));/g, (m, dec, hex, name) => {
-    if (name) return NAMED_ENTITIES[name] ?? m;
-    const cp = dec ? Number(dec) : parseInt(hex, 16);
-    if (cp < 0x20 && cp !== 0x09 && cp !== 0x0a) return ' ';
-    if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return m;
-    return String.fromCodePoint(cp);
-  });
-}
-
 /** Plain text only: tags removed first, then entities decoded; nothing here is ever rendered as HTML. */
 export function cleanTitle(raw: string): string {
-  const text = decodeEntities(raw.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  // decodeHTML is single pass: `&amp;lt;` becomes the text `&lt;`, never `<`.
+  const text = decodeHTML(raw.replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text;
 }
 
@@ -87,7 +72,9 @@ function parseDate(...values: unknown[]): number | null {
 
 /** Throws on malformed XML or when the document is neither RSS nor Atom. */
 export function parseFeed(xml: string, category: NewsCategory, source: string): FeedItem[] {
-  if (/<!ENTITY/i.test(xml)) throw new Error('XML entity declarations are not allowed');
+  // Only the prolog (before the root element) can hold a DOCTYPE; a CDATA body may legitimately mention <!ENTITY.
+  const root = /<(?:rss|feed|rdf:RDF)[\s>]/i.exec(xml);
+  if (/<!ENTITY/i.test(root ? xml.slice(0, root.index) : xml)) throw new Error('XML entity declarations are not allowed');
   const valid = XMLValidator.validate(xml);
   if (valid !== true) throw new Error(`Invalid XML: ${valid.err.msg}`);
   const doc = parser.parse(xml) as Record<string, any>;

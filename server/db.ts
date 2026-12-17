@@ -21,14 +21,18 @@ CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_events_dedupe
   ON events(session_id, event, tool_use_id) WHERE tool_use_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS feed_items (
-  id TEXT PRIMARY KEY,
+  feed_url TEXT NOT NULL,
+  id TEXT NOT NULL,
   category TEXT NOT NULL,
   source TEXT NOT NULL,
   title TEXT NOT NULL,
   link TEXT NOT NULL,
   published_at INTEGER,
-  fetched_at INTEGER NOT NULL
+  fetched_at INTEGER NOT NULL,
+  PRIMARY KEY (feed_url, id)
 );
+CREATE INDEX IF NOT EXISTS idx_feed_items_feed ON feed_items(feed_url, published_at);
+CREATE INDEX IF NOT EXISTS idx_feed_items_category ON feed_items(category);
 CREATE TABLE IF NOT EXISTS feed_meta (
   url TEXT PRIMARY KEY,
   etag TEXT,
