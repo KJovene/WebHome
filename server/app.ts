@@ -7,6 +7,7 @@ import type { SessionStore } from './auth/sessions.js';
 import { EventStore } from './agents/store.js';
 import { Hub } from './agents/hub.js';
 import { createEventRoutes } from './agents/routes.js';
+import { createStreamRoutes, defaultProviders, type StateProviders } from './stream.js';
 
 export interface AppDeps {
   config: Config;
@@ -15,6 +16,8 @@ export interface AppDeps {
   hub?: Hub;
   events?: EventStore;
   sessions?: SessionStore;
+  /** Snapshot data sources; empty stubs until the pollers are wired. */
+  providers?: StateProviders;
 }
 
 const CSP =
@@ -55,6 +58,9 @@ export function createApp(deps: AppDeps): Hono {
   app.route('/api', auth.routes);
   // Public route, authenticated by the Bearer agent token instead of the session cookie.
   app.route('/api', createEventRoutes({ config: deps.config, events, hub }));
+  app.route('/api', createStreamRoutes({
+    events, hub, providers: deps.providers ?? defaultProviders, requireSession: auth.requireSession,
+  }));
   // Later tasks mount route modules here and guard them with auth.requireSession.
 
   return app;
