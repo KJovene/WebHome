@@ -8,7 +8,7 @@ let db: Database;
 beforeEach(() => { db = openDb(':memory:'); });
 afterEach(() => { db.close(); });
 
-const app = () => createApp({ config: loadConfig({}), db });
+const app = () => createApp({ config: loadConfig({ NODE_ENV: 'test' }), db });
 
 describe('GET /api/health', () => {
   it('returns { ok: true }', async () => {

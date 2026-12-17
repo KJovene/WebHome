@@ -18,8 +18,12 @@ describe('loadConfig', () => {
     expect(cfg.port).toBe(3000);
   });
 
-  it('fills test values outside production', () => {
-    const cfg = loadConfig({});
+  it.each([undefined, 'prod', 'Production', ''])('is production (fail closed) when NODE_ENV=%j', (nodeEnv) => {
+    expect(() => loadConfig(nodeEnv === undefined ? {} : { NODE_ENV: nodeEnv })).toThrow(/Missing env/);
+  });
+
+  it.each(['test', 'development'])('fills dev defaults when NODE_ENV=%s', (nodeEnv) => {
+    const cfg = loadConfig({ NODE_ENV: nodeEnv });
     expect(cfg.production).toBe(false);
     expect(cfg.sessionSecret).toBeTruthy();
     expect(cfg.agentToken).toBeTruthy();
@@ -28,12 +32,16 @@ describe('loadConfig', () => {
 
   it('honours explicit values, DATA_DIR and PORT', () => {
     const cfg = loadConfig({
-      SESSION_SECRET: 'a', LOGIN_PASSWORD_HASH: 'b', AGENT_TOKEN: 'c', PUBLIC_URL: 'https://x',
+      NODE_ENV: 'test', SESSION_SECRET: 'a', LOGIN_PASSWORD_HASH: 'b', AGENT_TOKEN: 'c', PUBLIC_URL: 'https://x',
       KUMA_URL: 'http://kuma', KUMA_API_KEY: 'k', DATA_DIR: '/tmp/d', PORT: '8080',
     });
     expect(cfg).toMatchObject({
       sessionSecret: 'a', loginPasswordHash: 'b', agentToken: 'c', publicUrl: 'https://x',
       kumaUrl: 'http://kuma', kumaApiKey: 'k', dataDir: '/tmp/d', port: 8080,
     });
+  });
+
+  it.each(['0', '65536', 'abc', '3000.5', '-1'])('rejects PORT=%s', (port) => {
+    expect(() => loadConfig({ NODE_ENV: 'test', PORT: port })).toThrow(/Invalid PORT/);
   });
 });

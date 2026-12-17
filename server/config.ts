@@ -25,10 +25,15 @@ const DEV_DEFAULTS = {
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  const production = env.NODE_ENV === 'production';
+  // Fail closed: anything but an explicit test/development NODE_ENV is production.
+  const production = !['test', 'development'].includes(env.NODE_ENV ?? '');
   const missing = REQUIRED.filter(([name]) => !env[name]).map(([name]) => name);
   if (production && missing.length > 0) {
     throw new Error(`Missing env: ${missing.join(', ')}`);
+  }
+  const port = env.PORT ? Number(env.PORT) : 3000;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid PORT: ${env.PORT}`);
   }
   const pick = (name: (typeof REQUIRED)[number][0], key: keyof typeof DEV_DEFAULTS) =>
     env[name] || DEV_DEFAULTS[key];
@@ -41,7 +46,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     kumaUrl: env.KUMA_URL || undefined,
     kumaApiKey: env.KUMA_API_KEY || undefined,
     dataDir: env.DATA_DIR || '/app/data',
-    port: env.PORT ? Number(env.PORT) : 3000,
+    port,
     production,
   };
 }
