@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getSignedCookie, setSignedCookie } from 'hono/cookie';
 import type { AppDeps } from '../app.js';
@@ -8,14 +9,15 @@ import { SessionStore, SLIDING_MS } from './sessions.js';
 
 const COOKIE = 'wh_session';
 const MAX_PASSWORD_LENGTH = 1024;
+const LOGIN_MAX_BYTES = 4 * 1024;
 
 export interface Auth {
   routes: Hono;
   requireSession: MiddlewareHandler;
 }
 
-export function createAuth({ config, db }: AppDeps): Auth {
-  const sessions = new SessionStore(db);
+export function createAuth({ config, db, sessions: injected }: AppDeps): Auth {
+  const sessions = injected ?? new SessionStore(db);
   const limiter = new LoginLimiter();
 
   const cookieOptions = (maxAgeS?: number) => ({
@@ -43,7 +45,10 @@ export function createAuth({ config, db }: AppDeps): Auth {
 
   const routes = new Hono();
 
-  routes.post('/login', async (c) => {
+  routes.post(
+    '/login',
+    bodyLimit({ maxSize: LOGIN_MAX_BYTES, onError: (c) => c.json({ error: 'payload_too_large' }, 413) }),
+    async (c) => {
     const ip = c.req.header('x-real-ip') ?? 'unknown';
     const body: unknown = await c.req.json().catch(() => null);
     const { password, shared } = (body ?? {}) as { password?: unknown; shared?: unknown };
@@ -65,7 +70,8 @@ export function createAuth({ config, db }: AppDeps): Auth {
       cookieOptions(isShared ? undefined : SLIDING_MS / 1000),
     );
     return c.body(null, 204);
-  });
+    },
+  );
 
   routes.post('/logout', async (c) => {
     const id = await sessionId(c);

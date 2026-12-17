@@ -3,10 +3,18 @@ import { secureHeaders } from 'hono/secure-headers';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { createAuth } from './auth/routes.js';
+import type { SessionStore } from './auth/sessions.js';
+import { EventStore } from './agents/store.js';
+import { Hub } from './agents/hub.js';
+import { createEventRoutes } from './agents/routes.js';
 
 export interface AppDeps {
   config: Config;
   db: Db;
+  /** Shared instances; created here when omitted (tests). index.ts passes its own to share them. */
+  hub?: Hub;
+  events?: EventStore;
+  sessions?: SessionStore;
 }
 
 const CSP =
@@ -40,8 +48,13 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get('/api/health', (c) => c.json({ ok: true }));
 
+  const hub = deps.hub ?? new Hub();
+  const events = deps.events ?? new EventStore(deps.db);
+
   const auth = createAuth(deps);
   app.route('/api', auth.routes);
+  // Public route, authenticated by the Bearer agent token instead of the session cookie.
+  app.route('/api', createEventRoutes({ config: deps.config, events, hub }));
   // Later tasks mount route modules here and guard them with auth.requireSession.
 
   return app;
