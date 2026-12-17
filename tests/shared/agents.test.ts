@@ -55,6 +55,13 @@ describe('computeSessions status rules', () => {
     expect(one([...base, ev('Notification', NOW - 5_000, { notificationType: 'auth_success' })])?.status).toBe('working');
     expect(one([ev('Stop', NOW - 9_000), ev('SessionStart', NOW - 5_000)])?.status).toBe('idle');
   });
+  it('a stray SubagentStop does not reset the 10 min silence clock', () => {
+    const s = one([ev('PreToolUse', NOW - 11 * MIN), ev('SubagentStop', NOW - 1_000)]);
+    expect(s).toMatchObject({ status: 'idle', idleSince: NOW - 11 * MIN, lastEventAt: NOW - 1_000 });
+  });
+  it('a stray SubagentStop does not keep a 2 h old session alive', () => {
+    expect(computeSessions([ev('Stop', NOW - 121 * MIN), ev('SubagentStop', NOW - 1_000)], NOW)).toEqual([]);
+  });
   it('waiting then new activity goes back to working', () => {
     const s = one([
       ev('Notification', NOW - 9_000, { notificationType: 'permission_prompt', message: 'ok ?' }),

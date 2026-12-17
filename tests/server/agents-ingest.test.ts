@@ -120,10 +120,14 @@ describe('dedupe and publish', () => {
   it('publishes one message per new event only', async () => {
     const got: StreamMessage[] = [];
     const off = hub.subscribe((m) => got.push(m));
-    await post([ev(), ev({ tool_use_id: 't2' })]);
-    await post(ev()); // duplicate
+    const ts = Date.now() - 1_000;
+    await post([ev({ ts }), ev({ ts, tool_use_id: 't2' })]);
+    await post(ev({ ts })); // duplicate
     expect(got).toHaveLength(2);
-    expect(got[0]).toMatchObject({ type: 'agents', agents: [], event: { sessionId: 's1', toolUseId: 't1' } });
+    expect(got[0]).toMatchObject({
+      type: 'agents', agents: [{ sessionId: 's1', toolCount: 1 }], event: { sessionId: 's1', toolUseId: 't1' },
+    });
+    expect(got[1]).toMatchObject({ agents: [{ sessionId: 's1', toolCount: 2 }] });
     off();
     await post(ev({ tool_use_id: 't3' }));
     expect(got).toHaveLength(2);
@@ -133,6 +137,22 @@ describe('dedupe and publish', () => {
     hub.subscribe((m) => got.push(m));
     await post(ev({ ts: Date.now() - 1_000 }));
     expect(got[0]).toMatchObject({ type: 'agents', agents: [{ sessionId: 's1', status: 'working', toolCount: 1 }] });
+  });
+  it('keeps full history of a session that is still active after more than 2 h', async () => {
+    const H = 3_600_000;
+    const now = Date.now();
+    await post([
+      ev({ event: 'SessionStart', ts: now - 3 * H, branch: 'feat/x', tool_use_id: undefined }),
+      ev({ event: 'UserPromptSubmit', ts: now - 3 * H + 1_000, prompt: 'Build it', tool_use_id: undefined }),
+      ev({ ts: now - 3 * H + 2_000, tool_use_id: 'a' }),
+      ev({ ts: now - 3 * H + 3_000, tool_use_id: 'b' }),
+    ]);
+    const got: StreamMessage[] = [];
+    hub.subscribe((m) => got.push(m));
+    await post(ev({ ts: now - 1_000, tool_use_id: 'c' }));
+    expect(got[0]).toMatchObject({
+      agents: [{ startedAt: now - 3 * H, task: 'Build it', branch: 'feat/x', toolCount: 3 }],
+    });
   });
   it('clamps a ts more than 5 min in the future to server time', async () => {
     const before = Date.now();

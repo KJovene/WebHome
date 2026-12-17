@@ -7,7 +7,6 @@ import type { Hub } from './hub.js';
 import { incomingEventSchema } from './schema.js';
 import { computeSessions } from '../../shared/agents.js';
 
-const SESSIONS_WINDOW_MS = 2 * 60 * 60_000;
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 
 export const EVENTS_MAX_BYTES = 8 * 1024;
@@ -47,7 +46,7 @@ export function createEventRoutes(deps: { config: Config; events: EventStore; hu
         const ts = incoming.ts > now + MAX_CLOCK_SKEW_MS ? now : incoming.ts;
         const event = deps.events.insert({ ...incoming, ts });
         if (event) {
-          const agents = computeSessions(deps.events.since(now - SESSIONS_WINDOW_MS), now);
+          const agents = computeSessions(deps.events.forActiveSessions(now), now);
           deps.hub.publish({ type: 'agents', agents, event });
         }
       }

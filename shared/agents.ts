@@ -21,6 +21,7 @@ function deriveSession(events: AgentEvent[], now: number): AgentSession | null {
   let task: string | undefined;
   let lastTool: string | undefined;
   let lastTarget: string | undefined;
+  let statusTs: number | undefined; // ts of the last event that carried status meaning
   const toolUses = new Set<string>();
   let anonymousToolUses = 0;
 
@@ -37,17 +38,17 @@ function deriveSession(events: AgentEvent[], now: number): AgentSession | null {
       case 'UserPromptSubmit':
       case 'PreToolUse':
       case 'PostToolUse':
-        status = 'working'; idleSince = undefined; waitingMessage = undefined;
+        status = 'working'; idleSince = undefined; waitingMessage = undefined; statusTs = e.ts;
         break;
       case 'Notification':
         if (e.notificationType && WAITING_TYPES.includes(e.notificationType)) {
-          status = 'waiting'; idleSince = undefined; waitingMessage = e.message;
+          status = 'waiting'; idleSince = undefined; waitingMessage = e.message; statusTs = e.ts;
         } else if (e.notificationType === 'idle_prompt') {
-          status = 'idle'; idleSince = e.ts; waitingMessage = undefined;
+          status = 'idle'; idleSince = e.ts; waitingMessage = undefined; statusTs = e.ts;
         }
         break;
       case 'Stop':
-        status = 'idle'; idleSince = e.ts; waitingMessage = undefined;
+        status = 'idle'; idleSince = e.ts; waitingMessage = undefined; statusTs = e.ts;
         break;
       case 'SessionEnd':
         status = 'ended';
@@ -56,9 +57,11 @@ function deriveSession(events: AgentEvent[], now: number): AgentSession | null {
     }
   }
 
-  if (status === 'ended' || now - last.ts > SESSION_TTL_MS) return null;
-  if (status === 'working' && now - last.ts > WORKING_SILENCE_MS) {
-    status = 'idle'; idleSince = last.ts;
+  // Stray SubagentStop / SessionStart / ignored notifications must not reset the silence clocks.
+  const quietSince = statusTs ?? last.ts;
+  if (status === 'ended' || now - quietSince > SESSION_TTL_MS) return null;
+  if (status === 'working' && now - quietSince > WORKING_SILENCE_MS) {
+    status = 'idle'; idleSince = quietSince;
   }
 
   return {
