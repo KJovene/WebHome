@@ -8,12 +8,15 @@ import { SessionStore } from './auth/sessions.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { every } from './jobs.js';
+import { KumaPoller } from './kuma/metrics.js';
+import { isDeepStrictEqual } from 'node:util';
 import { defaultProviders } from './stream.js';
 import { VpsSampler } from './vps/metrics.js';
 
 const HOUR_MS = 3_600_000;
 const EVENT_RETENTION_MS = 48 * HOUR_MS;
 const VPS_INTERVAL_MS = 10_000;
+const KUMA_INTERVAL_MS = 30_000;
 
 const config = loadConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
@@ -25,7 +28,8 @@ const events = new EventStore(db);
 const sessions = new SessionStore(db);
 
 const sampler = new VpsSampler({ diskPath: config.dataDir });
-const app = createApp({ config, db, hub, events, sessions, providers: { ...defaultProviders, vps: () => sampler.latest() } });
+const kuma = new KumaPoller(config.kumaUrl, config.kumaApiKey);
+const app = createApp({ config, db, hub, events, sessions, providers: { ...defaultProviders, vps: () => sampler.latest(), monitors: () => kuma.latest() } });
 
 const purge = (): void => {
   events.purgeOlderThan(EVENT_RETENTION_MS);
@@ -45,9 +49,16 @@ async function sampleVps(): Promise<void> {
   }
 }
 
+async function pollKuma(): Promise<void> {
+  const before = kuma.latest();
+  const monitors = await kuma.poll();
+  if (!isDeepStrictEqual(before, monitors)) hub.publish({ type: 'monitors', monitors });
+}
+
 try { purge(); } catch (err) { console.error('[boot:purge]', err); }
 void sampleVps();
-const jobs = [every(HOUR_MS, 'purge', purge), every(VPS_INTERVAL_MS, 'vps', sampleVps)];
+void pollKuma();
+const jobs = [every(HOUR_MS, 'purge', purge), every(VPS_INTERVAL_MS, 'vps', sampleVps), every(KUMA_INTERVAL_MS, 'kuma', pollKuma)];
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`WebHome listening on :${info.port}`);
