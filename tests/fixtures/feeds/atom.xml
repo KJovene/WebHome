@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom demo</title>
+<entry>
+  <title type="html">&lt;b&gt;Atom&lt;/b&gt; entry &amp;amp; co</title>
+  <link rel="self" href="https://example.com/feed/1.atom"/>
+  <link rel="alternate" href="https://example.com/atom-1"/>
+  <updated>2026-12-14T08:00:00Z</updated>
+</entry>
+<entry>
+  <title>Sans alternate</title>
+  <link href="https://example.com/atom-2"/>
+  <published>2026-12-13T08:00:00Z</published>
+</entry>
+</feed>

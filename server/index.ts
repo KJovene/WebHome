@@ -8,7 +8,9 @@ import { SessionStore } from './auth/sessions.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { every } from './jobs.js';
+import { FeedPoller } from './feeds/poller.js';
 import { KumaPoller } from './kuma/metrics.js';
+import { loadFeeds, loadLinks } from './siteConfig.js';
 import { isDeepStrictEqual } from 'node:util';
 import { defaultProviders } from './stream.js';
 import { VpsSampler } from './vps/metrics.js';
@@ -17,9 +19,13 @@ const HOUR_MS = 3_600_000;
 const EVENT_RETENTION_MS = 48 * HOUR_MS;
 const VPS_INTERVAL_MS = 10_000;
 const KUMA_INTERVAL_MS = 30_000;
+const FEEDS_INTERVAL_MS = 15 * 60_000;
+const NEWS_PER_CATEGORY = 14;
 
 const config = loadConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
+const feedConfigs = loadFeeds(); // fail fast on malformed config/*.json
+const links = loadLinks();
 const db = openDb(join(config.dataDir, 'webhome.db'));
 
 // Created once and shared: the SSE route (later task) must subscribe to this same hub.
@@ -29,7 +35,17 @@ const sessions = new SessionStore(db);
 
 const sampler = new VpsSampler({ diskPath: config.dataDir });
 const kuma = new KumaPoller(config.kumaUrl, config.kumaApiKey);
-const app = createApp({ config, db, hub, events, sessions, providers: { ...defaultProviders, vps: () => sampler.latest(), monitors: () => kuma.latest() } });
+const feeds = new FeedPoller(db, feedConfigs);
+const app = createApp({
+  config, db, hub, events, sessions,
+  providers: {
+    ...defaultProviders,
+    vps: () => sampler.latest(),
+    monitors: () => kuma.latest(),
+    news: () => feeds.snapshot(NEWS_PER_CATEGORY),
+    links: () => links,
+  },
+});
 
 const purge = (): void => {
   events.purgeOlderThan(EVENT_RETENTION_MS);
@@ -55,10 +71,18 @@ async function pollKuma(): Promise<void> {
   if (!isDeepStrictEqual(before, monitors)) hub.publish({ type: 'monitors', monitors });
 }
 
+async function refreshFeeds(): Promise<void> {
+  const before = feeds.snapshot(NEWS_PER_CATEGORY);
+  await feeds.refreshAll();
+  const after = feeds.snapshot(NEWS_PER_CATEGORY);
+  if (!isDeepStrictEqual(before, after)) hub.publish({ type: 'news', ...after });
+}
+
 try { purge(); } catch (err) { console.error('[boot:purge]', err); }
 void sampleVps();
 void pollKuma();
-const jobs = [every(HOUR_MS, 'purge', purge), every(VPS_INTERVAL_MS, 'vps', sampleVps), every(KUMA_INTERVAL_MS, 'kuma', pollKuma)];
+void refreshFeeds().catch((err) => console.error('[boot:feeds]', err)); // non-blocking: the server listens before the first refresh ends
+const jobs = [every(HOUR_MS, 'purge', purge), every(VPS_INTERVAL_MS, 'vps', sampleVps), every(KUMA_INTERVAL_MS, 'kuma', pollKuma), every(FEEDS_INTERVAL_MS, 'feeds', refreshFeeds)];
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`WebHome listening on :${info.port}`);
