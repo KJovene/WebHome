@@ -128,6 +128,24 @@ describe('dedupe and publish', () => {
     await post(ev({ tool_use_id: 't3' }));
     expect(got).toHaveLength(2);
   });
+  it('publishes the computed sessions with the message', async () => {
+    const got: StreamMessage[] = [];
+    hub.subscribe((m) => got.push(m));
+    await post(ev({ ts: Date.now() - 1_000 }));
+    expect(got[0]).toMatchObject({ type: 'agents', agents: [{ sessionId: 's1', status: 'working', toolCount: 1 }] });
+  });
+  it('clamps a ts more than 5 min in the future to server time', async () => {
+    const before = Date.now();
+    await post(ev({ ts: before + 6 * 60_000 }));
+    const [e] = store.since(0);
+    expect(e!.ts).toBeGreaterThanOrEqual(before);
+    expect(e!.ts).toBeLessThanOrEqual(Date.now());
+  });
+  it('keeps a ts less than 5 min in the future', async () => {
+    const ts = Date.now() + 2 * 60_000;
+    await post(ev({ ts }));
+    expect(store.since(0)[0]!.ts).toBe(ts);
+  });
   it('a throwing subscriber does not break ingestion', async () => {
     hub.subscribe(() => { throw new Error('boom'); });
     expect((await post(ev())).status).toBe(202);

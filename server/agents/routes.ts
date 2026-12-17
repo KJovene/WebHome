@@ -5,6 +5,10 @@ import type { Config } from '../config.js';
 import type { EventStore } from './store.js';
 import type { Hub } from './hub.js';
 import { incomingEventSchema } from './schema.js';
+import { computeSessions } from '../../shared/agents.js';
+
+const SESSIONS_WINDOW_MS = 2 * 60 * 60_000;
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 
 export const EVENTS_MAX_BYTES = 8 * 1024;
 
@@ -38,9 +42,14 @@ export function createEventRoutes(deps: { config: Config; events: EventStore; hu
       if (!parsed.success) return c.json({ error: 'invalid_event' }, 400);
 
       for (const incoming of parsed.data) {
-        const event = deps.events.insert(incoming);
-        // Task 4 wires computeSessions() here; until then subscribers get an empty list.
-        if (event) deps.hub.publish({ type: 'agents', agents: [], event });
+        const now = Date.now();
+        // A skewed client clock must not pin a session as "working" forever.
+        const ts = incoming.ts > now + MAX_CLOCK_SKEW_MS ? now : incoming.ts;
+        const event = deps.events.insert({ ...incoming, ts });
+        if (event) {
+          const agents = computeSessions(deps.events.since(now - SESSIONS_WINDOW_MS), now);
+          deps.hub.publish({ type: 'agents', agents, event });
+        }
       }
       return c.body(null, 202);
     },
