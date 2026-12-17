@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS feed_meta (
 export function openDb(file: string): Db {
   const db = new Database(file);
   db.pragma('journal_mode = WAL');
+  // feed_items is a cache: a table from before feed_url existed is simply rebuilt.
+  const cols = db.prepare("SELECT name FROM pragma_table_info('feed_items')").all() as { name: string }[];
+  if (cols.length > 0 && !cols.some((c) => c.name === 'feed_url')) db.exec('DROP TABLE feed_items');
   db.exec(SCHEMA);
   return db;
 }

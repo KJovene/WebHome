@@ -12,15 +12,15 @@ const parser = new XMLParser({
   parseTagValue: false,
   parseAttributeValue: false,
   trimValues: true,
-  // Standard XML entities only; DOCTYPE/ENTITY declarations are rejected before parsing.
-  processEntities: { enabled: true, maxEntityCount: 0, maxTotalExpansions: 10_000, maxExpandedLength: 1_000_000 },
+  // Never expand entities in the parser (DOCTYPE-declared ones included); text is decoded by decodeHTML.
+  processEntities: false,
   isArray: (name) => name === 'item' || name === 'entry' || name === 'link',
 });
 
 /** Plain text only: tags removed first, then entities decoded; nothing here is ever rendered as HTML. */
 export function cleanTitle(raw: string): string {
-  // decodeHTML is single pass: `&amp;lt;` becomes the text `&lt;`, never `<`.
-  const text = decodeHTML(raw.replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Decode once (escaped markup becomes real markup), strip it, decode again for double-encoded text.
+  const text = decodeHTML(decodeHTML(raw).replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text;
 }
 
@@ -32,7 +32,7 @@ function text(v: unknown): string {
 }
 
 function safeLink(raw: string): string | null {
-  const s = raw.trim();
+  const s = decodeHTML(raw.trim());
   if (!s) return null;
   try {
     const { protocol } = new URL(s);
@@ -72,9 +72,9 @@ function parseDate(...values: unknown[]): number | null {
 
 /** Throws on malformed XML or when the document is neither RSS nor Atom. */
 export function parseFeed(xml: string, category: NewsCategory, source: string): FeedItem[] {
-  // Only the prolog (before the root element) can hold a DOCTYPE; a CDATA body may legitimately mention <!ENTITY.
-  const root = /<(?:rss|feed|rdf:RDF)[\s>]/i.exec(xml);
-  if (/<!ENTITY/i.test(root ? xml.slice(0, root.index) : xml)) throw new Error('XML entity declarations are not allowed');
+  // Second layer behind processEntities:false. Comments, PIs and CDATA removed first so they can neither hide nor fake a DOCTYPE.
+  const skeleton = xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g, '');
+  if (/<!ENTITY/i.test(skeleton) || /<!DOCTYPE[^>]*\[/i.test(skeleton)) throw new Error('XML entity declarations are not allowed');
   const valid = XMLValidator.validate(xml);
   if (valid !== true) throw new Error(`Invalid XML: ${valid.err.msg}`);
   const doc = parser.parse(xml) as Record<string, any>;

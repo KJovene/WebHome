@@ -64,6 +64,24 @@ describe('parseFeed', () => {
     expect(() => parseFeed(fx('entity-bomb.xml'), 'cyber', 'S')).toThrow(/entity/i);
   });
 
+  it('never expands DOCTYPE entities, even with a comment hiding the DOCTYPE', () => {
+    const bypass = '<?xml version="1.0"?><!-- <rss> --><!DOCTYPE r [<!ENTITY x "PWNED">]><rss><channel><item><title>a &x; b</title><link>https://e.com/1</link></item></channel></rss>';
+    const plain = '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY x "PWNED">]><rss><channel><item><title>a &x; b</title><link>https://e.com/1</link></item></channel></rss>';
+    for (const xml of [bypass, plain]) {
+      let titles: string[] = [];
+      try { titles = parseFeed(xml, 'cyber', 'S').map((i) => i.title); } catch { /* rejected is fine */ }
+      expect(titles.join()).not.toContain('PWNED');
+    }
+    expect(() => parseFeed(bypass, 'cyber', 'S')).toThrow(/entity/i);
+  });
+
+  it('decodes &amp; in link hrefs and still strips escaped markup', () => {
+    const xml = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title type="html">&lt;b&gt;x&lt;/b&gt;</title><link rel="alternate" href="https://e.com/?a=1&amp;b=2"/></entry></feed>';
+    const [item] = parseFeed(xml, 'devweb', 'S');
+    expect(item!.link).toBe('https://e.com/?a=1&b=2');
+    expect(item!.title).toBe('x');
+  });
+
   it('throws on malformed XML, non-feeds and entity declarations', () => {
     expect(() => parseFeed(fx('malformed.xml'), 'devweb', 'S')).toThrow();
     expect(() => parseFeed('<html><body/></html>', 'devweb', 'S')).toThrow(/RSS or Atom/);
