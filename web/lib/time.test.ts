@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatClock, formatDay, relativeFr } from './time';
+import { durationFr, formatClock, formatDay, relativeFr } from './time';
 
 const NOW = Date.UTC(2026, 11, 17, 14, 32, 7);
 const S = 1000, MIN = 60 * S, H = 60 * MIN, D = 24 * H;
@@ -32,5 +32,20 @@ describe('formatDay / formatClock', () => {
   it('formats the clock with or without seconds', () => {
     expect(formatClock(d)).toBe('09:05:07');
     expect(formatClock(d, false)).toBe('09:05');
+  });
+});
+
+describe('durationFr', () => {
+  it.each([
+    [0, '< 1 min'],
+    [59 * S, '< 1 min'],
+    [4 * MIN + 30 * S, '4 min'],
+    [59 * MIN, '59 min'],
+    [H, '1 h 00'],
+    [H + 12 * MIN, '1 h 12'],
+    [26 * H + 5 * MIN, '26 h 05'],
+    [-5 * S, '< 1 min'],
+  ])('%i ms → %s', (ms, expected) => {
+    expect(durationFr(ms)).toBe(expected);
   });
 });

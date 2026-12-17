@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { DashboardState } from '../shared/types';
 import { App } from './App';
+import { FakeEventSource } from './testing/FakeEventSource';
 
 const state: DashboardState = {
   now: Date.now(), agents: [], activity: [], monitors: null, vps: null,
@@ -13,6 +14,11 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 describe('App', () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    vi.stubGlobal('EventSource', FakeEventSource);
+  });
+
   it('shows the login page on 401 and moves the URL to /login', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'unauthorized' }, 401)));
     render(<App />);
@@ -61,5 +67,41 @@ describe('App', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Réessayer' }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it('keeps the data on a stream drop, re-fetches the state on reconnect, and goes to login on 401', async () => {
+    document.title = 'kevin@hub';
+    let current: DashboardState | 'unauthorized' = state;
+    const fetchMock = vi.fn(async () =>
+      current === 'unauthorized' ? json({ error: 'unauthorized' }, 401) : json(current));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    await screen.findByRole('link', { name: 'GitHub' });
+    const es = FakeEventSource.last;
+    act(() => { es.open(); });
+    expect(screen.queryByText('reconnexion…')).toBeNull();
+    expect(document.title).toBe('WebHome');
+
+    // Redeploy: the stream drops, the page keeps what it shows.
+    act(() => { es.fail(); });
+    expect(screen.getByText('reconnexion…')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'GitHub' })).toBeTruthy();
+
+    // Back online: the snapshot is fetched again and replaces the state.
+    current = { ...state, links: [{ title: 'Outils', links: [{ label: 'Claude', url: 'https://claude.ai' }] }] };
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    fetchMock.mockClear();
+    act(() => { es.open(); });
+    expect(await screen.findByRole('link', { name: 'Claude' })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith('/api/state', expect.anything());
+    expect(screen.queryByText('reconnexion…')).toBeNull();
+
+    // Session expired: the server closes the stream; the re-check answers 401.
+    current = 'unauthorized';
+    act(() => { es.fail(); });
+    expect(await screen.findByLabelText('Mot de passe')).toBeTruthy();
+    expect(window.location.pathname).toBe('/login');
+    expect(es.readyState).toBe(FakeEventSource.CLOSED);
+    expect(document.title).toBe('kevin@hub');
   });
 });

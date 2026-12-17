@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { DashboardState } from '../shared/types';
-import { fetchState, logout } from './api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isShown } from '../shared/agents';
+import type { AgentEvent, AgentSession, DashboardState, StreamMessage } from '../shared/types';
+import { connectStream, fetchState, logout, type StreamStatus } from './api';
+import { ActivityFeed } from './components/ActivityFeed';
+import { AgentsPanel, AgentsSummary } from './components/AgentsPanel';
 import { Header } from './components/Header';
 import { LinksBar } from './components/LinksBar';
 import { Login } from './components/Login';
 import { StatusBar } from './components/StatusBar';
+import { tabTitle } from './lib/tabTitle';
 
 type View =
   | { kind: 'loading' }
@@ -22,23 +26,86 @@ const NEWS_COLUMNS = [
   { key: 'cyber', title: 'cyber' },
 ] as const;
 
-function Dashboard({ state, onLogout }: { state: DashboardState; onLogout: (everywhere: boolean) => Promise<void> }) {
-  // Task 11 switches this to "on" while agents are shown; the grid animates between both layouts.
-  const agents = 'off';
+const ACTIVITY_LIMIT = 50;
+/** How often "shown" is re-evaluated, so a finished turn's 60 s linger ends without a new event. */
+const SHOWN_CHECK_MS = 5000;
+
+const newestFirst = (a: AgentEvent, b: AgentEvent) => b.ts - a.ts || b.id - a.id;
+
+function applyMessage(s: DashboardState, m: StreamMessage): DashboardState {
+  switch (m.type) {
+    case 'agents': {
+      const known = s.activity.some((e) => e.id === m.event.id);
+      const activity = known ? s.activity : [m.event, ...s.activity].sort(newestFirst).slice(0, ACTIVITY_LIMIT);
+      return { ...s, agents: m.agents, activity };
+    }
+    case 'vps':
+      return { ...s, vps: m.vps };
+    case 'monitors':
+      return { ...s, monitors: m.monitors };
+    case 'news':
+      return { ...s, news: m.news, feedErrors: m.feedErrors };
+  }
+}
+
+function useNow(everyMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(timer);
+  }, [everyMs]);
+  return now;
+}
+
+interface DashboardProps {
+  initial: DashboardState;
+  onLogout: (everywhere: boolean) => Promise<void>;
+  onUnauthorized: () => void;
+}
+
+function Dashboard({ initial, onLogout, onUnauthorized }: DashboardProps) {
+  const [state, setState] = useState(initial);
+  const [stream, setStream] = useState<StreamStatus>('live');
+  const now = useNow(SHOWN_CHECK_MS);
+
+  useEffect(() => connectStream({
+    onMessage: (m) => setState((s) => applyMessage(s, m)),
+    onState: setState,
+    onStatus: setStream,
+    onUnauthorized,
+  }), [onUnauthorized]);
+
+  const shown = useMemo(() => state.agents.filter((s) => isShown(s, now)), [state.agents, now]);
+  const agentsOn = shown.length > 0;
+  // While the areas fade out (~300 ms), keep the last cards on screen rather than an empty panel.
+  const lastShown = useRef<AgentSession[]>(shown);
+  if (agentsOn) lastShown.current = shown;
+  const displayed = agentsOn ? shown : lastShown.current;
+  const activity = useMemo(() => {
+    const ids = new Set(displayed.map((s) => s.sessionId));
+    return state.activity.filter((e) => ids.has(e.sessionId));
+  }, [displayed, state.activity]);
+
+  // Declared first so it captures the page title before the next effect replaces it.
+  useEffect(() => {
+    const original = document.title;
+    return () => { document.title = original; };
+  }, []);
+  useEffect(() => { document.title = tabTitle(state.agents, now); }, [state.agents, now]);
+
   return (
-    <div className="dash" data-agents={agents}>
+    <div className="dash" data-agents={agentsOn ? 'on' : 'off'}>
       <div className="area area-header">
-        <Header onLogout={onLogout}>
+        <Header onLogout={onLogout} agents={agentsOn ? <AgentsSummary sessions={shown} /> : undefined}>
           <StatusBar monitors={state.monitors} vps={state.vps} links={state.links} />
         </Header>
       </div>
 
-      {/* Placeholders until Task 11 (agents panel, activity feed). Hidden while data-agents="off". */}
-      <section className="area area-agents" aria-label="Agents Claude">
-        <div className="panel"><h2 className="panel-title" data-accent="green">agents claude</h2></div>
+      <section className="area area-agents" aria-label="Agents Claude" aria-hidden={agentsOn ? undefined : true} inert={!agentsOn}>
+        <AgentsPanel sessions={displayed} now={now} />
       </section>
-      <section className="area area-activity" aria-label="Fil d'activité">
-        <div className="panel"><h2 className="panel-title" data-accent="blue">fil d'activité</h2></div>
+      <section className="area area-activity" aria-label="Fil d'activité" aria-hidden={agentsOn ? undefined : true} inert={!agentsOn}>
+        <ActivityFeed events={activity} />
       </section>
 
       {/* Placeholders until Task 12 (news columns). */}
@@ -53,6 +120,8 @@ function Dashboard({ state, onLogout }: { state: DashboardState; onLogout: (ever
       <div className="area area-links">
         <LinksBar groups={state.links} />
       </div>
+
+      {stream === 'reconnecting' && <p className="stream-banner" role="status">reconnexion…</p>}
     </div>
   );
 }
@@ -77,11 +146,15 @@ export function App() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const onLogout = useCallback(async (everywhere: boolean) => {
-    await logout(everywhere);
+  const toLogin = useCallback(() => {
     showPath('/login');
     setView({ kind: 'login' });
   }, []);
+
+  const onLogout = useCallback(async (everywhere: boolean) => {
+    await logout(everywhere);
+    toLogin();
+  }, [toLogin]);
 
   switch (view.kind) {
     case 'loading':
@@ -100,6 +173,6 @@ export function App() {
         </main>
       );
     case 'dashboard':
-      return <Dashboard state={view.state} onLogout={onLogout} />;
+      return <Dashboard initial={view.state} onLogout={onLogout} onUnauthorized={toLogin} />;
   }
 }

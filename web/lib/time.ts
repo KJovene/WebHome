@@ -11,6 +11,14 @@ export function relativeFr(ts: number, now: number): string {
   return `il y a ${Math.floor(ago / DAY)} j`;
 }
 
+/** Compact French duration: "< 1 min", "4 min", "1 h 12". */
+export function durationFr(ms: number): string {
+  if (ms < MIN) return '< 1 min';
+  if (ms < HOUR) return `${Math.floor(ms / MIN)} min`;
+  const minutes = Math.floor((ms % HOUR) / MIN);
+  return `${Math.floor(ms / HOUR)} h ${String(minutes).padStart(2, '0')}`;
+}
+
 const dayFormat = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 const clockFormat = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const shortClockFormat = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });

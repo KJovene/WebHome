@@ -18,6 +18,7 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    proxy: { '/api': { target: `http://localhost:${apiPort}` } },
+    // '/api/' with the slash: a bare '/api' prefix would also proxy the front's own /api.ts module.
+    proxy: { '/api/': { target: `http://localhost:${apiPort}` } },
   },
 });
