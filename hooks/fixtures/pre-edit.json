@@ -1,0 +1,1 @@
+{"session_id":"sess-1","transcript_path":"/x/t.jsonl","cwd":"/Users/kevin/Desktop/Projets/WebHome","permission_mode":"default","hook_event_name":"PreToolUse","tool_name":"Edit","tool_use_id":"toolu_02","tool_input":{"file_path":"/Users/kevin/Desktop/Projets/WebHome/server/app.ts","old_string":"a","new_string":"b"}}
