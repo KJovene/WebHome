@@ -4,6 +4,8 @@
 # Config: ~/.config/webhome/{url,token}; env overrides WEBHOME_URL, WEBHOME_TOKEN_FILE.
 
 cfg="${HOME:-/nonexistent}/.config/webhome"
+input=$(cat) # drain stdin first so Claude Code never gets EPIPE
+
 url="${WEBHOME_URL:-}"
 if [ -z "$url" ] && [ -r "$cfg/url" ]; then url=$(<"$cfg/url"); fi
 token_file="${WEBHOME_TOKEN_FILE:-$cfg/token}"
@@ -13,15 +15,17 @@ url="${url//[[:space:]]/}"
 url="${url%/}"
 token="${token//[[:space:]]/}"
 if [ -z "$url" ] || [ -z "$token" ]; then exit 0; fi
+command -v jq >/dev/null 2>&1 || exit 0
+command -v curl >/dev/null 2>&1 || exit 0
 
-input=$(cat)
+# Timestamp, event and cwd are taken here, in the foreground, in one jq call:
+# the backgrounded work below may be delayed and must not reorder events.
+{ read -r ts; read -r event; read -r cwd; } < <(
+  printf '%s' "$input" | jq -r '(now * 1000 | floor), (.hook_event_name // ""), (.cwd // "")' 2>/dev/null
+)
+[ -n "$ts" ] || exit 0
 
 (
-  command -v jq >/dev/null 2>&1 || exit 0
-  command -v curl >/dev/null 2>&1 || exit 0
-
-  cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
-  event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty')
   branch=""
   case "$event" in
     SessionStart|UserPromptSubmit)
@@ -31,7 +35,7 @@ input=$(cat)
       ;;
   esac
 
-  payload=$(printf '%s' "$input" | jq -c --arg branch "$branch" '
+  payload=$(printf '%s' "$input" | jq -c --arg branch "$branch" --argjson ts "$ts" '
     def mask:
       if type == "string" then
         gsub("sk-[A-Za-z0-9_-]{16,}"; "[masqué]")
@@ -39,9 +43,13 @@ input=$(cat)
         | gsub("github_pat_[A-Za-z0-9_]{20,}"; "[masqué]")
         | gsub("AKIA[0-9A-Z]{16}"; "[masqué]")
         | gsub("(?i)bearer\\s+[A-Za-z0-9._~+/-]+=*"; "[masqué]")
-        | gsub("(?i)(password|passwd|pwd|token|secret|api[_-]?key)\\s*[=:]\\s*\\S+"; "[masqué]")
+        | gsub("(?i)basic\\s+[A-Za-z0-9+/]+=*"; "[masqué]")
+        | gsub("(?i)[A-Za-z0-9_]*(password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[A-Za-z0-9_]*\\s*[=:]\\s*\\S+"; "[masqué]")
+        | gsub("://[^/\\s:@]+:[^/\\s@]+@"; "://[masqué]@")
+        | gsub("(?i)-u\\s+\\S+:\\S+"; "-u [masqué]")
         | gsub("[A-Fa-f0-9]{33,}"; "[masqué]")
-        | gsub("[A-Za-z0-9+/_-]{33,}={0,2}"; "[masqué]")
+        | gsub("(?=[A-Za-z0-9+/=_-]*[0-9])(?=[A-Za-z0-9+/=_-]*[A-Z])(?=[A-Za-z0-9+/=_-]*[a-z])[A-Za-z0-9+/=_-]{33,}"; "[masqué]")
+        | gsub("[A-Za-z0-9+_-]{33,}={0,2}"; "[masqué]")
       else . end;
     def cut($n): if type == "string" then .[0:$n] else . end;
     (.cwd // "") as $cwd
@@ -65,7 +73,7 @@ input=$(cat)
         {
           session_id: .session_id,
           event: $ev,
-          ts: (now * 1000 | floor),
+          ts: $ts,
           project: ($cwd | split("/") | map(select(. != "")) | last // ""),
           cwd: ($cwd | cut(300))
         }
@@ -88,7 +96,7 @@ input=$(cat)
   [ -n "$payload" ] || exit 0
 
   # Token goes through a config on a pipe so it never shows up in `ps`.
-  printf '%s' "$payload" | curl -sS --max-time 3 \
+  printf '%s' "$payload" | curl -q -sS --max-time 3 \
     --config <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
     -H 'Content-Type: application/json' \
     --data-binary @- "$url/api/events"

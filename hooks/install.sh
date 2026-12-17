@@ -13,6 +13,17 @@ hook_dest="$claude_dir/hooks/webhome-hook.sh"
 settings="$claude_dir/settings.json"
 cfg_dir="$HOME/.config/webhome"
 
+url="${1:-}"
+if [ -z "$url" ] && [ -t 0 ]; then
+  read -r -p "URL de WebHome (ex. https://hub.kevinjovene.fr) : " url
+fi
+if [ -n "$url" ]; then
+  case "$url" in
+    https://*|http://localhost|http://localhost[:/]*|http://127.0.0.1|http://127.0.0.1[:/]*) ;;
+    *) echo "URL refusée : utilisez https:// (http:// n'est accepté que pour localhost / 127.0.0.1)." >&2; exit 1 ;;
+  esac
+fi
+
 mkdir -p "$claude_dir/hooks"
 cp "$src_dir/webhome-hook.sh" "$hook_dest"
 chmod 755 "$hook_dest"
@@ -24,7 +35,7 @@ jq -e 'type == "object"' "$settings" >/dev/null 2>&1 \
 
 tmp=$(mktemp "$settings.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
-jq --arg cmd "$hook_dest" '
+jq --arg cmd "$(printf '%s' "$hook_dest" | jq -Rr @sh)" '
   ["SessionStart","UserPromptSubmit","PreToolUse","PostToolUse",
    "Notification","Stop","SubagentStop","SessionEnd"] as $events
   | reduce $events[] as $e (.;
@@ -39,7 +50,7 @@ if cmp -s "$tmp" "$settings" || [ "$(jq -S . "$tmp")" = "$(jq -S . "$settings")"
   echo "settings.json déjà configuré, rien à changer."
 else
   backup="$settings.bak-webhome-$(date +%Y%m%d-%H%M%S)"
-  cp "$settings" "$backup"
+  cp -p "$settings" "$backup"
   cat "$tmp" > "$settings"
   echo "settings.json mis à jour (sauvegarde : $backup)"
 fi
@@ -47,10 +58,6 @@ fi
 mkdir -p "$cfg_dir"
 chmod 700 "$cfg_dir"
 
-url="${1:-}"
-if [ -z "$url" ] && [ -t 0 ]; then
-  read -r -p "URL de WebHome (ex. https://hub.kevinjovene.fr) : " url
-fi
 if [ -n "$url" ]; then
   printf '%s\n' "${url%/}" > "$cfg_dir/url"
   chmod 600 "$cfg_dir/url"

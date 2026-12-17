@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { incomingEventSchema } from '../../server/agents/schema.js';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -37,9 +38,19 @@ beforeAll(async () => {
 });
 afterAll(() => { server.close(); });
 
+const tmpDirs: string[] = [];
+const mktmp = (prefix: string) => {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  tmpDirs.push(d);
+  return d;
+};
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
 beforeEach(() => {
   captured = [];
-  home = mkdtempSync(join(tmpdir(), 'webhome-hook-'));
+  home = mktmp('webhome-hook-');
   tokenFile = join(home, 'token');
   writeFileSync(tokenFile, 'test-token-123\n');
 });
@@ -69,17 +80,21 @@ async function send(name: string) {
 
 describe('webhome-hook.sh payloads', () => {
   it('SessionStart: project, cwd, branch, bearer auth', async () => {
-    const c = await send('session-start');
-    expect(c.auth).toBe('Bearer test-token-123');
-    expect(c.type).toBe('application/json');
-    expect(c.body).toMatchObject({
+    const repo = mktmp('webhome-repo-');
+    execFileSync('git', ['init', '-q', '-b', 'feat/x', repo]);
+    const r = runHook(fixture('session-start').replace('/Users/kevin/Desktop/Projets/WebHome', repo));
+    expect(r.status).toBe(0);
+    const [c] = await waitForRequests(1);
+    expect(c!.auth).toBe('Bearer test-token-123');
+    expect(c!.type).toBe('application/json');
+    expect(c!.body).toMatchObject({
       session_id: 'sess-1',
       event: 'SessionStart',
-      project: 'WebHome',
-      cwd: '/Users/kevin/Desktop/Projets/WebHome',
+      project: repo.split('/').pop(),
+      cwd: repo,
+      branch: 'feat/x',
     });
-    expect(typeof c.body.branch).toBe('string'); // repo is checked out on a branch
-    expect(Math.abs((c.body.ts as number) - Date.now())).toBeLessThan(10_000);
+    expect(Math.abs((c!.body.ts as number) - Date.now())).toBeLessThan(10_000);
   });
 
   it('UserPromptSubmit: masks secrets in the prompt', async () => {
@@ -185,14 +200,57 @@ describe('masking', () => {
     ['passwd = foo'],
     ['0123456789abcdef0123456789abcdef0123'],
     ['QWxhZGRpbjpvcGVuIHNlc2FtZVFXZXJ0eVVpb3A='],
-  ])('masks %s', async (secret) => {
+    ['export AWS_SECRET_ACCESS_KEY=abc', 'export [masqué]'],
+    ['SECRET_KEY=abc'],
+    ['PRIVATE_KEY=abc'],
+    ['ACCESS_KEY=abc'],
+    ['CLIENT_SECRET_X=abc'],
+    ['psql postgres://admin:S3cretPw@db:5432/x', 'psql postgres://[masqué]@db:5432/x'],
+    ['curl -u kevin:hunter2 https://x', 'curl -u [masqué] https://x'],
+    ['Authorization: Basic YWRtaW46cGFzcw==', 'Authorization: [masqué]'],
+    ['wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'],
+  ])('masks %s', async (secret, masked = '[masqué]') => {
     captured = [];
     const stdin = JSON.stringify({
       session_id: 's', cwd: '/w/p', hook_event_name: 'UserPromptSubmit', prompt: `avant ${secret} après`,
     });
     runHook(stdin);
     const [c] = await waitForRequests(1);
-    expect(c!.body.prompt).toBe('avant [masqué] après');
+    expect(c!.body.prompt).toBe(`avant ${masked} après`);
+  });
+
+  it.each([
+    ['docs/superpowers/specs/2026-12-17-webhome'],
+    ['Desktop/Projets/WebHome/hooks/fixtures'],
+  ])('does not mask the path %s', async (path) => {
+    captured = [];
+    runHook(JSON.stringify({ session_id: 's', cwd: '/w/p', hook_event_name: 'UserPromptSubmit', prompt: `voir ${path} ok` }));
+    const [c] = await waitForRequests(1);
+    expect(c!.body.prompt).toBe(`voir ${path} ok`);
+  });
+
+  it('masks a secret in a Notification message', async () => {
+    captured = [];
+    runHook(JSON.stringify({
+      session_id: 's', cwd: '/w/p', hook_event_name: 'Notification', notification_type: 'permission_prompt',
+      message: 'Allow curl with token=abc123xyz?',
+    }));
+    const [c] = await waitForRequests(1);
+    expect(c!.body.message).toBe('Allow curl with [masqué]');
+  });
+
+  it('masks a secret straddling the 80-char Bash cut (mask before truncate)', async () => {
+    captured = [];
+    const cmd = `${'x '.repeat(32)}export GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123`;
+    runHook(JSON.stringify({
+      session_id: 's', cwd: '/w/p', hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 't',
+      tool_input: { command: cmd },
+    }));
+    const [c] = await waitForRequests(1);
+    const target = c!.body.target as string;
+    expect(target.length).toBeLessThanOrEqual(80);
+    expect(target).toContain('[masqué]');
+    expect(target).not.toMatch(/ghp_|GITHUB_TOKEN=|abcdefg/);
   });
 
   it('masks secrets in a Bash target', async () => {
@@ -311,7 +369,7 @@ describe('install.sh', () => {
       expect(mine, e).toHaveLength(1);
       expect(mine[0]).toEqual({
         matcher: '*',
-        hooks: [{ type: 'command', command: join(home, '.claude/hooks/webhome-hook.sh'), async: true }],
+        hooks: [{ type: 'command', command: `'${join(home, '.claude/hooks/webhome-hook.sh')}'`, async: true }],
       });
     }
     expect(after.hooks.PreToolUse).toHaveLength(2);
@@ -341,6 +399,26 @@ describe('install.sh', () => {
     const r = install();
     expect(r.status).not.toBe(0);
     expect(readFileSync(settingsPath(), 'utf8')).toBe('{ broken');
+  });
+
+  it('refuses a non-https URL (except localhost) and writes nothing', () => {
+    const r = install(['http://hub.example.test']);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('URL refusée');
+    expect(readdirSync(join(home, '.claude')).filter((f) => f.startsWith('settings.json.bak'))).toHaveLength(0);
+    expect(install(['http://localhost:3000']).status).toBe(0);
+  });
+
+  it('works with a HOME containing spaces (command is shell-quoted)', () => {
+    home = mktmp('webhome space ');
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(settingsPath(), '{}');
+    expect(install().status).toBe(0);
+    const cmd = readSettings().hooks.Stop[0].hooks[0].command as string;
+    expect(spawnSync('bash', ['-c', `test -x ${cmd}`]).status).toBe(0);
+    const once = readFileSync(settingsPath(), 'utf8');
+    install();
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(once);
   });
 
   it('installed hook works end to end', async () => {
