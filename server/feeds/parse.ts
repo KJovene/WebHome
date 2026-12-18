@@ -24,6 +24,21 @@ export function cleanTitle(raw: string): string {
   return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text;
 }
 
+/**
+ * Google News appends " - Publisher" to every title while the publisher is already shown as the
+ * source: drops a trailing " - X" or " | X" when X is the item's source. Other titles are untouched.
+ */
+export function stripSourceSuffix(title: string, source: string): string {
+  const name = source.trim().toLowerCase();
+  if (!name) return title;
+  for (const sep of [' - ', ' | ']) {
+    const at = title.lastIndexOf(sep);
+    if (at <= 0) continue;
+    if (title.slice(at + sep.length).trim().toLowerCase() === name) return title.slice(0, at).trim() || title;
+  }
+  return title;
+}
+
 function text(v: unknown): string {
   if (typeof v === 'string') return v;
   if (Array.isArray(v)) return text(v[0]);
@@ -92,12 +107,12 @@ export function parseFeed(xml: string, category: NewsCategory, source: string): 
     const title = cleanTitle(text(it.title));
     const link = pickLink(it.link, it.guid);
     if (!title || !link) continue;
-    const publisher = cleanTitle(text(it.source));
+    const itemSource = cleanTitle(text(it.source)) || source;
     items.push({
       id: createHash('sha1').update(link).digest('hex'),
       category,
-      source: publisher || source,
-      title,
+      source: itemSource,
+      title: stripSourceSuffix(title, itemSource),
       link,
       publishedAt: parseDate(it.pubDate, it.published, it.updated, it['dc:date']),
     });

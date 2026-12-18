@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDb, type Db } from '../../server/db.js';
 import { parseFeed } from '../../server/feeds/parse.js';
-import { FeedPoller, type FeedConfig } from '../../server/feeds/poller.js';
+import { FeedPoller, headlineKey, type FeedConfig } from '../../server/feeds/poller.js';
 import { loadFeeds, loadLinks } from '../../server/siteConfig.js';
 
 const fx = (name: string): string =>
@@ -107,7 +107,7 @@ describe('FeedPoller', () => {
       if (u === feedB.url) return xmlRes(fx('rss.xml'));
       throw new Error('network down');
     });
-    const poller = new FeedPoller(db, [feedA, feedB, feedC], fetchFn as unknown as typeof fetch, () => 1000);
+    const poller = new FeedPoller(db, [feedA, feedB, feedC], fetchFn as unknown as typeof fetch, () => Date.UTC(2026, 11, 17));
     await expect(poller.refreshAll()).resolves.toBeUndefined();
     const { news, feedErrors } = poller.snapshot(14);
     expect(feedErrors).toEqual([{ source: 'A', category: 'devweb' }, { source: 'C', category: 'cyber' }]);
@@ -276,5 +276,77 @@ describe('site config', () => {
     writeFileSync(join(dir, 'links.json'), '{not json');
     expect(() => loadFeeds(dir)).toThrow(/feeds\.json is invalid/);
     expect(() => loadLinks(dir)).toThrow(/links\.json/);
+  });
+});
+
+describe('headline cleanup (fix round 1)', () => {
+  let db: Db;
+  beforeEach(() => { db = openDb(':memory:'); vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  const asFetch = (f: unknown): typeof fetch => f as typeof fetch;
+  const rss = (items: Array<{ title: string; link: string; date: number; publisher?: string }>) =>
+    `<rss><channel>${items.map((i) =>
+      `<item><title>${i.title}</title><link>${i.link}</link><pubDate>${new Date(i.date).toUTCString()}</pubDate>${
+        i.publisher ? `<source url="https://p.example">${i.publisher}</source>` : ''}</item>`).join('')}</channel></rss>`;
+  const H = 3_600_000;
+  const T0 = Date.UTC(2026, 11, 17, 12);
+
+  it('strips a trailing " - <source>" or " | <source>" when it repeats the source, and only then', () => {
+    const xml = rss([
+      { title: 'Etihad Replaces HSBC As BWF World Tour’s Title Sponsor - Howl.Link', link: 'https://g.test/1', date: T0, publisher: 'Howl.Link' },
+      { title: 'Chambéry finit l’année en beauté | le dauphiné libéré ', link: 'https://g.test/2', date: T0, publisher: 'Le Dauphiné Libéré' },
+      { title: 'Rust 1.80 - what is new', link: 'https://g.test/3', date: T0, publisher: 'Korben' },
+      { title: 'Howl.Link', link: 'https://g.test/4', date: T0, publisher: 'Howl.Link' },
+    ]);
+    expect(parseFeed(xml, 'badminton', 'Google News').map((i) => i.title)).toEqual([
+      'Etihad Replaces HSBC As BWF World Tour’s Title Sponsor',
+      'Chambéry finit l’année en beauté',
+      'Rust 1.80 - what is new',
+      'Howl.Link',
+    ]);
+    // Without a <source>, the feed's own name is the source.
+    expect(parseFeed(rss([{ title: 'Nouvelle faille - Zataz', link: 'https://z.test/1', date: T0 }]), 'cyber', 'Zataz')[0]!.title)
+      .toBe('Nouvelle faille');
+  });
+
+  it('keeps one item per normalized headline in a column (newest wins), before the cap', async () => {
+    const feed: FeedConfig = { category: 'badminton', source: 'Google Actualités', url: 'https://g.test/rss' };
+    const padel = 'Un complexe de 1 600 m² de padel et autres sports de raquette vient d’ouvrir à Vire Normandie';
+    const xml = rss([
+      { title: `${padel} - maville.com`, link: 'https://g.test/padel-1', date: T0 - 1 * H, publisher: 'maville.com' },
+      { title: `${padel} - maville.com`, link: 'https://g.test/padel-2', date: T0 - 2 * H, publisher: 'maville.com' },
+      { title: `UN COMPLEXE de 1 600 m² de padel, et autres sports de raquette vient d’ouvrir à Vire-Normandie - Ouest-France`, link: 'https://g.test/padel-3', date: T0 - 3 * H, publisher: 'Ouest-France' },
+      { title: 'Etihad Replaces HSBC As BWF World Tour’s Title Sponsor - Hawk.Link', link: 'https://g.test/etihad-1', date: T0 - 4 * H, publisher: 'Hawk.Link' },
+      { title: 'Etihad Replaces HSBC As BWF World Tour’s Title Sponsor - Hawk.Link', link: 'https://g.test/etihad-2', date: T0 - 5 * H, publisher: 'Hawk.Link' },
+      { title: 'Vietnam Open joins BWF World Tour from 2027', link: 'https://g.test/vietnam', date: T0 - 6 * H, publisher: 'SGGP' },
+    ]);
+    const poller = new FeedPoller(db, [feed], asFetch(async () => xmlRes(xml)), () => T0);
+    await poller.refreshAll();
+    const col = poller.snapshot(3).news.badminton;
+    expect(col.map((i) => i.link)).toEqual(['https://g.test/padel-1', 'https://g.test/etihad-1', 'https://g.test/vietnam']);
+  });
+
+  it('headline key: drops a known publisher suffix, accents, case and punctuation, nothing else', () => {
+    const sources = new Set(['ouest-france', 'maville.com']);
+    expect(headlineKey('Vire-Normandie : un complexe de padel ouvre - Ouest-France', sources))
+      .toBe(headlineKey('vire normandie, un complexe de padel ouvre | maville.com', sources));
+    expect(headlineKey('Équipe de France — sélection', sources)).toBe('equipe de france selection');
+    // A " - " that is part of the headline is kept, so two different stories stay apart.
+    expect(headlineKey('Rust 1.80 - what is new', sources)).not.toBe(headlineKey('Rust 1.80 - performance', sources));
+  });
+
+  it('clamps a future publication date to the fetch time and keeps it there on later refreshes', async () => {
+    const xml = rss([
+      { title: 'Du futur', link: 'https://a.test/future', date: T0 + 24 * H },
+      { title: 'Normal', link: 'https://a.test/normal', date: T0 - H },
+    ]);
+    let now = T0;
+    const poller = new FeedPoller(db, [feedA], asFetch(async () => xmlRes(xml)), () => now);
+    await poller.refreshAll();
+    const first = Object.fromEntries(poller.snapshot(14).news.devweb.map((i) => [i.title, i.publishedAt]));
+    expect(first).toEqual({ 'Du futur': T0, Normal: T0 - H });
+    now = T0 + 2 * H;
+    await poller.refreshAll();
+    const again = Object.fromEntries(poller.snapshot(14).news.devweb.map((i) => [i.title, i.publishedAt]));
+    expect(again).toEqual({ 'Du futur': T0, Normal: T0 - H });
   });
 });

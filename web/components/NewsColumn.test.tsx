@@ -81,6 +81,7 @@ describe('NewsColumn', () => {
     const { rerender } = render(<NewsColumn category="cyber" items={[]} errors={['Zataz', 'CERT-FR avis']} limit={8} now={NOW} />);
     const warn = screen.getByRole('img', { name: 'Sources en erreur : Zataz, CERT-FR avis' });
     expect(warn.getAttribute('title')).toBe('Sources en erreur : Zataz, CERT-FR avis');
+    expect(warn.getAttribute('tabindex')).toBe('0'); // reachable by keyboard, not only on hover
     rerender(<NewsColumn category="cyber" items={[]} errors={[]} limit={8} now={NOW} />);
     expect(screen.queryByRole('img')).toBeNull();
   });

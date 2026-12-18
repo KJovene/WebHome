@@ -77,6 +77,7 @@ async function main(): Promise<void> {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${agentToken}` },
       body: JSON.stringify(e),
+      redirect: 'error', // never follow a redirect off localhost with the token
     });
     if (!res.ok) {
       console.error(`Échec ${res.status} sur ${String(e.event)} (${String(e.project)})`);

@@ -37,6 +37,21 @@ async function readCapped(res: Response): Promise<string> {
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
+const SUFFIX_SEPARATORS = [' - ', ' | ', ' – ', ' — '];
+
+/**
+ * Compares headlines across outlets: without a trailing " - Publisher" (when it names a source seen
+ * in the column), accents, case, punctuation and extra spaces.
+ */
+export function headlineKey(title: string, sources: ReadonlySet<string>): string {
+  let t = title;
+  for (const sep of SUFFIX_SEPARATORS) {
+    const at = t.lastIndexOf(sep);
+    if (at > 0 && sources.has(t.slice(at + sep.length).trim().toLowerCase())) { t = t.slice(0, at); break; }
+  }
+  return t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
 export class FeedPoller {
   constructor(
     private readonly db: Db,
@@ -81,17 +96,24 @@ export class FeedPoller {
     const items = parseFeed(body, feed.category, feed.source);
 
     const fetchedAt = this.now();
+    // A date in the future (skewed feed clock) is clamped to the fetch time, and stays at the first
+    // clamped value on later refreshes: otherwise it would read « nouveau » and sort first until then.
     const upsert = this.db.prepare(
       `INSERT INTO feed_items (feed_url, id, category, source, title, link, published_at, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(feed_url, id) DO UPDATE SET category = excluded.category, source = excluded.source, title = excluded.title,
-         published_at = excluded.published_at, fetched_at = excluded.fetched_at`,
+         published_at = CASE WHEN ? THEN COALESCE(MIN(feed_items.published_at, excluded.published_at), excluded.published_at)
+                             ELSE excluded.published_at END,
+         fetched_at = excluded.fetched_at`,
     );
     const prune = this.db.prepare(
       `DELETE FROM feed_items WHERE feed_url = ? AND id NOT IN (
          SELECT id FROM feed_items WHERE feed_url = ? ORDER BY published_at IS NULL, published_at DESC, fetched_at DESC LIMIT ?)`,
     );
     this.db.transaction(() => {
-      for (const i of items) upsert.run(feed.url, i.id, i.category, i.source, i.title, i.link, i.publishedAt, fetchedAt);
+      for (const i of items) {
+        const future = i.publishedAt !== null && i.publishedAt > fetchedAt;
+        upsert.run(feed.url, i.id, i.category, i.source, i.title, i.link, future ? fetchedAt : i.publishedAt, fetchedAt, future ? 1 : 0);
+      }
       prune.run(feed.url, feed.url, KEEP_PER_SOURCE);
       this.db.prepare(
         `INSERT INTO feed_meta (url, etag, last_modified, last_error) VALUES (?, ?, ?, NULL)
@@ -110,11 +132,17 @@ export class FeedPoller {
       'SELECT id, category, source, title, link, published_at FROM feed_items WHERE category = ? ORDER BY published_at IS NULL, published_at DESC, fetched_at DESC, id',
     );
     for (const cat of CATEGORIES) {
-      // The same article can come from several feeds of a category: keep the first (newest) occurrence.
-      const seen = new Set<string>();
-      for (const r of select.all(cat) as ItemRow[]) {
-        if (seen.has(r.link)) continue;
-        seen.add(r.link);
+      const rows = select.all(cat) as ItemRow[];
+      const sources = new Set(rows.map((r) => r.source.trim().toLowerCase()));
+      // The same story can come from several feeds or outlets of a category: keep the first (newest)
+      // occurrence of each link and of each headline. Done before the cap so columns still fill up.
+      const seenLinks = new Set<string>();
+      const seenHeadlines = new Set<string>();
+      for (const r of rows) {
+        const key = headlineKey(r.title, sources) || r.link;
+        if (seenLinks.has(r.link) || seenHeadlines.has(key)) continue;
+        seenLinks.add(r.link);
+        seenHeadlines.add(key);
         news[cat].push({ id: r.id, category: r.category, source: r.source, title: r.title, link: r.link, publishedAt: r.published_at });
         if (news[cat].length >= perCategory) break;
       }

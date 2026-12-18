@@ -70,7 +70,7 @@ export function NewsColumn({ category, items, errors, limit, now }: NewsColumnPr
       <h2 className="panel-title" id={titleId}>
         {NEWS_TITLES[category]}
         {errors.length > 0 && (
-          <span className="news-warn" role="img" aria-label={errorText} title={errorText}>⚠</span>
+          <span className="news-warn" role="img" aria-label={errorText} title={errorText} tabIndex={0}>⚠</span>
         )}
       </h2>
       {shown.length > 0 ? (
