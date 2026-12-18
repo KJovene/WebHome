@@ -28,4 +28,14 @@ export class LoginLimiter {
   reset(ip: string): void {
     this.failures.delete(ip);
   }
+
+  /** Drops IPs whose failures have all left the window (otherwise only a returning IP is cleaned). */
+  sweep(): void {
+    for (const ip of [...this.failures.keys()]) this.recent(ip);
+  }
+
+  /** Number of IPs currently tracked (for tests and diagnostics). */
+  get size(): number {
+    return this.failures.size;
+  }
 }

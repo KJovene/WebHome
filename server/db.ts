@@ -4,7 +4,7 @@ export type Db = Database.Database;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sessions (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY, -- sha256(session id) in hex; the raw id is only in the signed cookie
   expires_at INTEGER NOT NULL,
   shared INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS events (
   tool_use_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, ts);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_events_dedupe
   ON events(session_id, event, tool_use_id) WHERE tool_use_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS feed_items (

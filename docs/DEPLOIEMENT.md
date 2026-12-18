@@ -24,7 +24,7 @@ obligatoire manque ou si le hash n'est pas un hash `argon2id`.
 | `SESSION_SECRET` | oui | `openssl rand -hex 32`. Le changer déconnecte tout le monde. |
 | `LOGIN_PASSWORD_HASH` | oui | Sur ton Mac, dans le dépôt : `npm run hash-password` (le mot de passe est demandé sans écho), qui affiche un hash `$argon2id$v=19$…`. **Voir l'avertissement sur `$` ci-dessous.** |
 | `AGENT_TOKEN` | oui | `openssl rand -hex 32`. Le même jeton sert au hook du Mac (voir plus bas). |
-| `PUBLIC_URL` | oui | `https://hub.kevinjovene.fr` |
+| `PUBLIC_URL` | oui | `https://hub.kevinjovene.fr` : l'adresse exacte du site. Connexion et déconnexion refusent (403) une requête dont l'en-tête `Origin` est un autre site. |
 | `KUMA_URL` | non | URL d'Uptime Kuma joignable **depuis le conteneur** (WebHome lit `<KUMA_URL>/metrics`). Sans elle, la barre d'état affiche « état inconnu ». |
 | `KUMA_API_KEY` | non | Uptime Kuma → *Paramètres* → *Clés API* → nouvelle clé. |
 | `DATA_DIR`, `PORT` | non | Déjà réglés par l'image (`/app/data`, `3000`) : ne les change pas. |

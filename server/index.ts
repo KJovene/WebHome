@@ -6,6 +6,7 @@ import { EventStore } from './agents/store.js';
 import { Hub } from './agents/hub.js';
 import { createApp } from './app.js';
 import { SessionStore } from './auth/sessions.js';
+import { LoginLimiter } from './auth/rateLimit.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { every } from './jobs.js';
@@ -32,6 +33,7 @@ const db = openDb(join(config.dataDir, 'webhome.db'));
 const hub = new Hub();
 const events = new EventStore(db);
 const sessions = new SessionStore(db);
+const limiter = new LoginLimiter();
 
 const sampler = new VpsSampler({ diskPath: config.dataDir });
 const kuma = new KumaPoller(config.kumaUrl, config.kumaApiKey);
@@ -39,7 +41,7 @@ const feeds = new FeedPoller(db, feedConfigs);
 // dist/server/index.js -> dist/web (Vite output). In dev, Vite serves the front on :5173.
 const webRoot = config.production ? fileURLToPath(new URL('../web', import.meta.url)) : undefined;
 const app = createApp({
-  config, db, hub, events, sessions, webRoot,
+  config, db, hub, events, sessions, limiter, webRoot,
   providers: {
     ...defaultProviders,
     vps: () => sampler.latest(),
@@ -52,6 +54,7 @@ const app = createApp({
 const purge = (): void => {
   events.purgeOlderThan(EVENT_RETENTION_MS);
   sessions.purgeExpired();
+  limiter.sweep();
 };
 
 let vpsFailureLogged = false;

@@ -6,6 +6,7 @@ import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { createAuth } from './auth/routes.js';
 import type { SessionStore } from './auth/sessions.js';
+import type { LoginLimiter } from './auth/rateLimit.js';
 import { EventStore } from './agents/store.js';
 import { Hub } from './agents/hub.js';
 import { createEventRoutes } from './agents/routes.js';
@@ -18,6 +19,10 @@ export interface AppDeps {
   hub?: Hub;
   events?: EventStore;
   sessions?: SessionStore;
+  /** Login failure counts; index.ts passes its own so the hourly purge can sweep it. */
+  limiter?: LoginLimiter;
+  /** Password check, injectable for tests (defaults to argon2id verify). */
+  verifyPassword?: (storedHash: string, pw: string) => Promise<boolean>;
   /** Snapshot data sources; empty stubs until the pollers are wired. */
   providers?: StateProviders;
   /** Built front (Vite output) to serve with an SPA fallback; omitted in dev, where Vite serves it. */
@@ -52,6 +57,13 @@ export function createApp(deps: AppDeps): Hono {
     c.res.headers.set('Content-Security-Policy', CSP);
   });
   app.use('*', securityHeaders);
+  // API answers carry prompts, paths, commands and VPS data: never kept by the browser or a proxy
+  // (spec §6.1, « Ordinateur partagé »).
+  app.use('/api/*', async (c, next) => {
+    await next();
+    c.res.headers.set('Cache-Control', 'no-store');
+  });
+  app.notFound((c) => (isApi(c.req.path) ? c.json({ error: 'not_found' }, 404) : c.text('404 Not Found', 404)));
 
   app.get('/api/health', (c) => c.json({ ok: true }));
 

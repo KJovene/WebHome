@@ -1,4 +1,5 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from 'better-sqlite3';
 import { createApp } from '../../server/app.js';
 import { loadConfig } from '../../server/config.js';
@@ -6,6 +7,7 @@ import { openDb } from '../../server/db.js';
 import { hashPassword, verifyPassword } from '../../server/auth/password.js';
 import { SessionStore } from '../../server/auth/sessions.js';
 import { LoginLimiter } from '../../server/auth/rateLimit.js';
+import { Gate } from '../../server/auth/gate.js';
 
 const PASSWORD = 'correct horse battery staple';
 const DAY = 86_400_000;
@@ -184,10 +186,40 @@ describe('SessionStore', () => {
     const live = s.create(false);
     s.purgeExpired();
     const ids = (db.prepare('SELECT id FROM sessions').all() as { id: string }[]).map((r) => r.id);
-    expect(ids).toEqual([live.id]);
+    expect(ids).toEqual([createHash('sha256').update(live.id).digest('hex')]);
   });
   it('rejects unknown ids', () => {
     expect(new SessionStore(db).validate('nope')).toBe(false);
+  });
+  it('stores only sha256(id): the raw id is never in the DB, and the hash is not a usable id', () => {
+    const s = new SessionStore(db);
+    const { id } = s.create(false);
+    const rows = db.prepare('SELECT * FROM sessions').all() as Record<string, unknown>[];
+    expect(JSON.stringify(rows)).not.toContain(id);
+    const stored = rows[0]!.id as string;
+    expect(stored).toBe(createHash('sha256').update(id).digest('hex'));
+    expect(s.validate(stored)).toBe(false);
+    expect(s.validate(id)).toBe(true);
+  });
+  it('a pre-hashing row (raw id as key) never matches and does not crash', () => {
+    db.prepare('INSERT INTO sessions (id, expires_at, shared, created_at) VALUES (?, ?, 0, ?)')
+      .run('old-raw-id', Date.now() + DAY, Date.now());
+    const s = new SessionStore(db);
+    expect(s.validate('old-raw-id')).toBe(false);
+    expect(s.isShared('old-raw-id')).toBe(false);
+    expect(() => s.revoke('old-raw-id')).not.toThrow();
+  });
+});
+
+describe('hashed session ids over HTTP', () => {
+  it('login then /api/me works, and the cookie value is not in the DB', async () => {
+    const app = makeApp();
+    const cookie = cookieOf(await login(app, PASSWORD));
+    expect((await me(app, cookie)).status).toBe(200);
+    const raw = decodeURIComponent(cookie.slice('wh_session='.length)).split('.')[0]!;
+    expect(raw.length).toBeGreaterThan(20);
+    const dump = JSON.stringify(db.prepare('SELECT * FROM sessions').all());
+    expect(dump).not.toContain(raw);
   });
 });
 
@@ -205,5 +237,124 @@ describe('LoginLimiter', () => {
     for (let i = 0; i < 5; i++) l.fail('ip');
     l.reset('ip');
     expect(l.blocked('ip')).toBe(false);
+  });
+  it('sweep drops IPs whose failures all left the window, keeps the others', () => {
+    let now = 0;
+    const l = new LoginLimiter(5, 15 * 60_000, () => now);
+    l.fail('old-a');
+    l.fail('old-b');
+    now += 10 * 60_000;
+    l.fail('recent');
+    now += 5 * 60_000 + 1;
+    expect(l.size).toBe(3);
+    l.sweep();
+    expect(l.size).toBe(1);
+    l.fail('recent');
+    expect(l.size).toBe(1);
+  });
+});
+
+/** A verify whose calls stay pending until released, to observe ordering and concurrency. */
+function controlledVerify() {
+  const pending: ((ok: boolean) => void)[] = [];
+  const fn = vi.fn((_hash: string, _pw: string) => new Promise<boolean>((resolve) => { pending.push(resolve); }));
+  return { fn, pending };
+}
+
+describe('login: argon2 work is bounded', () => {
+  const appWith = (verify: (h: string, p: string) => Promise<boolean>) =>
+    createApp({ config: { ...loadConfig({ NODE_ENV: 'test' }), loginPasswordHash: hash }, db, verifyPassword: verify });
+
+  it('a blocked IP gets 429 without any password verification', async () => {
+    const verify = vi.fn(async (_h: string, pw: string) => pw === PASSWORD);
+    const app = appWith(verify);
+    for (let i = 0; i < 5; i++) expect((await login(app, 'wrong')).status).toBe(401);
+    expect(verify).toHaveBeenCalledTimes(5);
+    expect((await login(app, PASSWORD)).status).toBe(429);
+    expect((await login(app, 'wrong')).status).toBe(429);
+    expect(verify).toHaveBeenCalledTimes(5);
+  });
+
+  it('runs at most 2 verifies at once, queues 8, answers 503 busy beyond', async () => {
+    const { fn, pending } = controlledVerify();
+    const app = appWith(fn);
+    // Distinct IPs: the limiter is not what is being tested here.
+    const inFlight = Array.from({ length: 10 }, (_, i) => login(app, 'wrong', false, `10.0.0.${i}`));
+    await vi.waitFor(() => expect(fn).toHaveBeenCalledTimes(2));
+    const over = await login(app, 'wrong', false, '10.0.1.1');
+    expect(over.status).toBe(503);
+    expect(await over.json()).toEqual({ error: 'busy' });
+    expect(fn).toHaveBeenCalledTimes(2);
+    // Releasing runs the queued ones, never more than 2 at once.
+    while (pending.length > 0) {
+      expect(pending.length).toBeLessThanOrEqual(2);
+      pending.shift()!(false);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    const statuses = (await Promise.all(inFlight)).map((r) => r.status);
+    expect(statuses).toEqual(Array(10).fill(401));
+    expect(fn).toHaveBeenCalledTimes(10);
+    // Capacity is back once the queue drained.
+    const after = appWith(async () => true);
+    expect((await login(after, PASSWORD)).status).toBe(204);
+  });
+});
+
+describe('Gate', () => {
+  it('frees its slot when the task throws', async () => {
+    const g = new Gate(1, 0);
+    await expect(g.run(async () => { throw new Error('x'); })).rejects.toThrow('x');
+    expect(await g.run(async () => 1)).toEqual({ busy: false, value: 1 });
+  });
+});
+
+describe('Origin check on login / logout / logout-all', () => {
+  const PROD = { ...loadConfig({ NODE_ENV: 'test', PUBLIC_URL: 'https://hub.example.fr/' }), production: true };
+  const prodApp = () => createApp({
+    config: { ...PROD, allowedOrigins: ['https://hub.example.fr'], loginPasswordHash: hash }, db,
+  });
+  const post = (app: ReturnType<typeof makeApp>, path: string, headers: Record<string, string>, body?: unknown) =>
+    app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  it('production: accepts PUBLIC_URL\'s origin, rejects a foreign one with 403, allows a missing Origin', async () => {
+    const app = prodApp();
+    expect((await post(app, '/api/login', { origin: 'https://hub.example.fr' }, { password: PASSWORD })).status).toBe(204);
+    const foreign = await post(app, '/api/login', { origin: 'https://evil.example' }, { password: PASSWORD });
+    expect(foreign.status).toBe(403);
+    expect(await foreign.json()).toEqual({ error: 'forbidden_origin' });
+    expect(foreign.headers.get('set-cookie')).toBeNull();
+    expect((await post(app, '/api/login', {}, { password: PASSWORD })).status).toBe(204);
+    // The Vite dev origin is a dev-only allowance.
+    expect((await post(app, '/api/login', { origin: 'http://localhost:5173' }, { password: PASSWORD })).status).toBe(403);
+  });
+
+  it('production: logout and logout-all refuse a foreign Origin and keep the session', async () => {
+    const app = prodApp();
+    const cookie = cookieOf(await post(app, '/api/login', {}, { password: PASSWORD }));
+    for (const path of ['/api/logout', '/api/logout-all']) {
+      expect((await post(app, path, { cookie, origin: 'https://evil.example' })).status).toBe(403);
+    }
+    expect((await me(app, cookie)).status).toBe(200);
+    expect((await post(app, '/api/logout', { cookie, origin: 'https://hub.example.fr' })).status).toBe(204);
+    expect((await me(app, cookie)).status).toBe(401);
+  });
+
+  it('a foreign Origin is refused before any password verification', async () => {
+    const verify = vi.fn(async () => true);
+    const app = createApp({ config: { ...PROD, loginPasswordHash: hash }, db, verifyPassword: verify });
+    expect((await post(app, '/api/login', { origin: 'https://evil.example' }, { password: PASSWORD })).status).toBe(403);
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('dev/test: accepts the server origin and the Vite dev server, still rejects others', async () => {
+    const app = makeApp();
+    for (const origin of ['http://localhost:3000', 'http://localhost:5173']) {
+      expect((await post(app, '/api/login', { origin }, { password: PASSWORD })).status).toBe(204);
+    }
+    expect((await post(app, '/api/login', { origin: 'http://localhost:9999' }, { password: PASSWORD })).status).toBe(403);
   });
 });

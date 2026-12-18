@@ -43,6 +43,23 @@ describe('loadConfig', () => {
     });
   });
 
+  it('derives the allowed Origins from PUBLIC_URL: strict in production, + local dev servers otherwise', () => {
+    const prod = loadConfig({
+      NODE_ENV: 'production', SESSION_SECRET: 's', LOGIN_PASSWORD_HASH: ARGON_HASH,
+      AGENT_TOKEN: 't', PUBLIC_URL: 'https://hub.example.fr/some/path',
+    });
+    expect(prod.allowedOrigins).toEqual(['https://hub.example.fr']);
+    expect(loadConfig({ NODE_ENV: 'development' }).allowedOrigins)
+      .toEqual(['http://localhost:3000', 'http://localhost:5173']);
+    const moved = loadConfig({ NODE_ENV: 'development', PORT: '3001' });
+    expect(moved.publicUrl).toBe('http://localhost:3001');
+    expect(moved.allowedOrigins).toEqual(['http://localhost:3001', 'http://localhost:5173']);
+  });
+
+  it.each(['not a url', 'mailto:x@y.fr'])('rejects PUBLIC_URL=%s', (url) => {
+    expect(() => loadConfig({ NODE_ENV: 'test', PUBLIC_URL: url })).toThrow(/Invalid PUBLIC_URL/);
+  });
+
   it.each(['0', '65536', 'abc', '3000.5', '-1'])('rejects PORT=%s', (port) => {
     expect(() => loadConfig({ NODE_ENV: 'test', PORT: port })).toThrow(/Invalid PORT/);
   });
