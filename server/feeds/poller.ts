@@ -1,5 +1,5 @@
 import type { Db } from '../db.js';
-import type { FeedItem, NewsCategory } from '../../shared/types.js';
+import type { FeedError, FeedItem, NewsCategory } from '../../shared/types.js';
 import { parseFeed } from './parse.js';
 
 export interface FeedConfig { category: NewsCategory; source: string; url: string }
@@ -104,7 +104,7 @@ export class FeedPoller {
     this.db.prepare('INSERT INTO feed_meta (url, last_error) VALUES (?, ?) ON CONFLICT(url) DO UPDATE SET last_error = excluded.last_error').run(url, msg.slice(0, 500));
   }
 
-  snapshot(perCategory: number): { news: News; feedErrors: string[] } {
+  snapshot(perCategory: number): { news: News; feedErrors: FeedError[] } {
     const news: News = { badminton: [], devweb: [], cyber: [] };
     const select = this.db.prepare(
       'SELECT id, category, source, title, link, published_at FROM feed_items WHERE category = ? ORDER BY published_at IS NULL, published_at DESC, fetched_at DESC, id',
@@ -122,7 +122,13 @@ export class FeedPoller {
     const errored = new Set(
       (this.db.prepare('SELECT url FROM feed_meta WHERE last_error IS NOT NULL').all() as { url: string }[]).map((r) => r.url),
     );
-    const feedErrors = [...new Set(this.feeds.filter((f) => errored.has(f.url)).map((f) => f.source))];
+    // In config order; a source name listed twice in one column is reported once.
+    const feedErrors: FeedError[] = [];
+    for (const f of this.feeds) {
+      if (!errored.has(f.url)) continue;
+      if (feedErrors.some((e) => e.source === f.source && e.category === f.category)) continue;
+      feedErrors.push({ source: f.source, category: f.category });
+    }
     return { news, feedErrors };
   }
 }

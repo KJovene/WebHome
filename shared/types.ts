@@ -21,13 +21,15 @@ export interface MonitorStatus { name: string; up: boolean; responseMs?: number;
 export type NewsCategory = 'badminton' | 'devweb' | 'cyber';
 export interface FeedItem { id: string; category: NewsCategory; source: string; title: string;
   link: string; publishedAt: number | null }
+/** A configured feed whose last refresh failed, with the column it feeds. */
+export interface FeedError { source: string; category: NewsCategory }
 export interface LinkItem { label: string; url: string; vpn?: boolean; monitor?: string }
 export interface LinkGroup { title: string; links: LinkItem[] }
 export interface DashboardState {
   now: number; agents: AgentSession[]; activity: AgentEvent[];
   monitors: MonitorStatus[] | null;     // null = Kuma unreachable → "état inconnu"
   vps: VpsSnapshot | null;
-  news: Record<NewsCategory, FeedItem[]>; feedErrors: string[];   // source names in error
+  news: Record<NewsCategory, FeedItem[]>; feedErrors: FeedError[];
   links: LinkGroup[];
 }
 export type StreamMessage =
@@ -35,4 +37,4 @@ export type StreamMessage =
   | { type: 'agents'; agents: AgentSession[]; event?: AgentEvent }
   | { type: 'vps'; vps: VpsSnapshot }
   | { type: 'monitors'; monitors: MonitorStatus[] | null }
-  | { type: 'news'; news: DashboardState['news']; feedErrors: string[] };
+  | { type: 'news'; news: DashboardState['news']; feedErrors: FeedError[] };

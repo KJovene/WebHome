@@ -110,7 +110,7 @@ describe('FeedPoller', () => {
     const poller = new FeedPoller(db, [feedA, feedB, feedC], fetchFn as unknown as typeof fetch, () => 1000);
     await expect(poller.refreshAll()).resolves.toBeUndefined();
     const { news, feedErrors } = poller.snapshot(14);
-    expect(feedErrors.sort()).toEqual(['A', 'C']);
+    expect(feedErrors).toEqual([{ source: 'A', category: 'devweb' }, { source: 'C', category: 'cyber' }]);
     expect(news.devweb.map((i) => i.title)).toEqual(['Premier article', 'Second article']);
     expect(news.cyber).toEqual([]);
   });
@@ -142,10 +142,10 @@ describe('FeedPoller', () => {
     const poller = new FeedPoller(db, [feedA], fetchFn as unknown as typeof fetch);
     await poller.refreshAll();
     await poller.refreshAll();
-    expect(poller.snapshot(14).feedErrors).toEqual(['A']);
+    expect(poller.snapshot(14).feedErrors).toEqual([{ source: 'A', category: 'devweb' }]);
     expect(poller.snapshot(14).news.devweb).toHaveLength(2);
     await poller.refreshAll();
-    expect(poller.snapshot(14).feedErrors).toEqual(['A']);
+    expect(poller.snapshot(14).feedErrors).toEqual([{ source: 'A', category: 'devweb' }]);
     await poller.refreshAll();
     expect(poller.snapshot(14).feedErrors).toEqual([]);
   });
@@ -237,7 +237,7 @@ describe('FeedPoller isolation and limits', () => {
       u === feedA.url ? new Response(big, { status: 200 }) : xmlRes(fx('rss.xml'))));
     await poller.refreshAll();
     const { news, feedErrors } = poller.snapshot(14);
-    expect(feedErrors).toEqual(['A']);
+    expect(feedErrors).toEqual([{ source: 'A', category: 'devweb' }]);
     expect(news.devweb).toHaveLength(2);
   });
 
@@ -247,14 +247,14 @@ describe('FeedPoller isolation and limits', () => {
     const res = new Response(body, { status: 200, headers: { 'Content-Length': '99999999' } });
     const poller = new FeedPoller(db, [feedA], asFetch(async () => res));
     await poller.refreshAll();
-    expect(poller.snapshot(14).feedErrors).toEqual(['A']);
+    expect(poller.snapshot(14).feedErrors).toEqual([{ source: 'A', category: 'devweb' }]);
     expect(read).not.toHaveBeenCalled();
   });
 
   it('marks a 200 HTML body as an error', async () => {
     const poller = new FeedPoller(db, [feedA], asFetch(async () => xmlRes('<!doctype html><html><body>Login</body></html>')));
     await poller.refreshAll();
-    expect(poller.snapshot(14).feedErrors).toEqual(['A']);
+    expect(poller.snapshot(14).feedErrors).toEqual([{ source: 'A', category: 'devweb' }]);
   });
 });
 

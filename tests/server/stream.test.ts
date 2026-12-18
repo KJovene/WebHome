@@ -83,7 +83,7 @@ describe('GET /api/state', () => {
       config: { ...loadConfig({ NODE_ENV: 'test' }), loginPasswordHash: hash }, db, hub, events: store,
       providers: {
         vps: () => null, monitors: () => [{ name: 'a', up: true }],
-        news: () => ({ news: { badminton: [], devweb: [], cyber: [] }, feedErrors: ['X'] }),
+        news: () => ({ news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [{ source: 'X', category: 'cyber' }] }),
         links: () => [{ title: 'T', links: [] }],
       },
     });
@@ -93,7 +93,7 @@ describe('GET /api/state', () => {
     const c = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
     const s = (await (await custom.request('/api/state', { headers: { cookie: c } })).json()) as DashboardState;
     expect(s.monitors).toEqual([{ name: 'a', up: true }]);
-    expect(s.feedErrors).toEqual(['X']);
+    expect(s.feedErrors).toEqual([{ source: 'X', category: 'cyber' }]);
     expect(s.links).toEqual([{ title: 'T', links: [] }]);
   });
 

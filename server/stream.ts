@@ -4,12 +4,12 @@ import type { EventStore } from './agents/store.js';
 import type { SessionStore } from './auth/sessions.js';
 import type { Hub } from './agents/hub.js';
 import { computeSessions } from '../shared/agents.js';
-import type { DashboardState, LinkGroup, MonitorStatus, StreamMessage, VpsSnapshot } from '../shared/types.js';
+import type { DashboardState, FeedError, LinkGroup, MonitorStatus, StreamMessage, VpsSnapshot } from '../shared/types.js';
 
 export interface StateProviders {
   vps(): VpsSnapshot | null;
   monitors(): MonitorStatus[] | null;
-  news(): { news: DashboardState['news']; feedErrors: string[] };
+  news(): { news: DashboardState['news']; feedErrors: FeedError[] };
   links(): LinkGroup[];
 }
 

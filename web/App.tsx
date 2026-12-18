@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isShown } from '../shared/agents';
-import type { AgentEvent, AgentSession, DashboardState, StreamMessage } from '../shared/types';
+import type { AgentEvent, AgentSession, DashboardState, NewsCategory, StreamMessage } from '../shared/types';
 import { connectStream, fetchState, logout, type StreamStatus } from './api';
 import { ActivityFeed } from './components/ActivityFeed';
 import { AgentsPanel, AgentsSummary } from './components/AgentsPanel';
 import { Header } from './components/Header';
 import { LinksBar } from './components/LinksBar';
 import { Login } from './components/Login';
+import { NewsColumn } from './components/NewsColumn';
 import { StatusBar } from './components/StatusBar';
 import { tabTitle } from './lib/tabTitle';
 
@@ -20,11 +21,9 @@ function showPath(path: string): void {
   if (window.location.pathname !== path) window.history.replaceState(null, '', path);
 }
 
-const NEWS_COLUMNS = [
-  { key: 'badminton', title: 'badminton' },
-  { key: 'devweb', title: 'dev web' },
-  { key: 'cyber', title: 'cyber' },
-] as const;
+const NEWS_COLUMNS: NewsCategory[] = ['badminton', 'devweb', 'cyber'];
+/** Titles per column: fewer while the agents take the top half of the screen. */
+const NEWS_LIMIT = { agents: 8, alone: 14 };
 
 /** Events kept client-side; the feed shows the last 50 visible lines among them. */
 const ACTIVITY_BUFFER = 200;
@@ -106,12 +105,16 @@ function Dashboard({ initial, onLogout, onUnauthorized }: DashboardProps) {
         <ActivityFeed events={state.activity} sessionIds={displayedIds} />
       </section>
 
-      {/* Placeholders until Task 12 (news columns). */}
       <section className="area area-news" aria-label="Veille">
-        {NEWS_COLUMNS.map((col) => (
-          <div className="panel" key={col.key} data-category={col.key}>
-            <h2 className="panel-title">{col.title}</h2>
-          </div>
+        {NEWS_COLUMNS.map((category) => (
+          <NewsColumn
+            key={category}
+            category={category}
+            items={state.news[category] ?? []}
+            errors={state.feedErrors.filter((e) => e.category === category).map((e) => e.source)}
+            limit={agentsOn ? NEWS_LIMIT.agents : NEWS_LIMIT.alone}
+            now={now}
+          />
         ))}
       </section>
 
