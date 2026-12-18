@@ -86,6 +86,7 @@ Kevin a choisi **A** le 2026-12-17.
   rien ; le panneau passe au premier plan quand il y en a.
 - Ouverture : au démarrage de Chrome ou en tapant l'URL (pas d'extension).
 - Mac uniquement pour les hooks.
+- 2026-12-18 : panneau latéral avec Vue d'ensemble (par défaut), Veille, Agents et VPS (§7.1).
 
 ## 6. Architecture
 
@@ -285,6 +286,29 @@ titres par colonne, ~14).
   un agent attend une réponse : visible même quand la page n'est pas au premier plan.
 - Hors connexion du serveur (SSE coupé) : bandeau discret « reconnexion… », les données
   restent affichées.
+
+### 7.1 Panneau latéral et rubriques (ajout du 2026-12-18, décision de Kevin)
+
+Un panneau latéral fixe, à gauche, donne accès à quatre entrées :
+
+| Entrée | Adresse | Contenu |
+|---|---|---|
+| Vue d'ensemble (ouverte par défaut) | `/` | Le tableau décrit ci-dessus, inchangé : tout d'un coup d'œil, deux dispositions selon les agents |
+| Veille | `/veille` | Badminton, Dev web et Cyber en trois colonnes pleine hauteur, jusqu'à 30 titres chacune |
+| Agents | `/agents` | Les agents en cours en grandes cartes + le fil d'activité complet (50 lignes visibles) ; « aucun agent en cours » sinon |
+| VPS | `/vps` | État du serveur en grand (CPU, RAM, disque, charge, durée de fonctionnement, courbes sur 1 h), chaque site avec son état, son temps de réponse et les jours restants de son certificat, et tous les liens d'accès (sites, admin VPN, outils) |
+
+- Le panneau montre en haut la marque (`▍kevin@hub`), puis les entrées avec une icône et un
+  badge discret : Agents = nombre en cours, vert qui pulse lentement si un agent travaille,
+  orange si un agent attend ; VPS = rouge si un site est hors ligne, gris si l'état est
+  inconnu ; Veille = nombre de titres « nouveaux » (moins de 6 h).
+- L'en-tête (horloge, résumé agents, barre d'état) reste visible en haut de toutes les pages.
+- Navigation sans rechargement (adresses réelles, retour arrière du navigateur qui marche) ;
+  le flux en direct reste le même pour toutes les pages.
+- Le panneau est étroit (≈ 200 px, icônes + libellés) ; en dessous de 900 px de large il se
+  replie en icônes seules, et sur mobile il devient une barre d'onglets en bas.
+- Mêmes règles qu'ailleurs : aucune défilement de page sur ordinateur pour la vue d'ensemble
+  (les pages détaillées peuvent défiler à l'intérieur de leurs panneaux), peu d'animations.
 
 ### Direction visuelle
 
