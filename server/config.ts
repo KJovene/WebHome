@@ -31,6 +31,14 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (production && missing.length > 0) {
     throw new Error(`Missing env: ${missing.join(', ')}`);
   }
+  // A `$` in the hash is easily eaten by variable interpolation (compose, Coolify): fail loudly instead of
+  // booting with a hash nobody can ever match. The value itself is never echoed.
+  if (production && !env.LOGIN_PASSWORD_HASH?.startsWith('$argon2id$')) {
+    throw new Error(
+      'Invalid LOGIN_PASSWORD_HASH: must be an argon2id hash starting with "$argon2id$" '
+      + '(is each "$" escaped or the variable set as literal? see docs/DEPLOIEMENT.md)',
+    );
+  }
   const port = env.PORT ? Number(env.PORT) : 3000;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`Invalid PORT: ${env.PORT}`);

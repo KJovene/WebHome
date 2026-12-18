@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../server/config.js';
 
+const ARGON_HASH = '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo';
+
 describe('loadConfig', () => {
   it('throws in production listing every missing required var', () => {
     expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/Missing env: .*SESSION_SECRET/);
@@ -9,7 +11,7 @@ describe('loadConfig', () => {
 
   it('does not require KUMA_* in production', () => {
     const cfg = loadConfig({
-      NODE_ENV: 'production', SESSION_SECRET: 's', LOGIN_PASSWORD_HASH: 'h',
+      NODE_ENV: 'production', SESSION_SECRET: 's', LOGIN_PASSWORD_HASH: ARGON_HASH,
       AGENT_TOKEN: 't', PUBLIC_URL: 'https://hub.example.fr',
     });
     expect(cfg.production).toBe(true);
@@ -43,5 +45,27 @@ describe('loadConfig', () => {
 
   it.each(['0', '65536', 'abc', '3000.5', '-1'])('rejects PORT=%s', (port) => {
     expect(() => loadConfig({ NODE_ENV: 'test', PORT: port })).toThrow(/Invalid PORT/);
+  });
+
+  describe('LOGIN_PASSWORD_HASH shape (production)', () => {
+    const base = { NODE_ENV: 'production', SESSION_SECRET: 's', AGENT_TOKEN: 't', PUBLIC_URL: 'https://x' };
+
+    it.each([
+      ['a $-interpolated hash', '$argon2id'],
+      ['an interpolation leftover', 'v=19m=19456,t=2,p=1c2FsdA'],
+      ['a plain password', 'test'],
+      ['an argon2i hash', '$argon2i$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA'],
+    ])('rejects %s with a clear error', (_label, hash) => {
+      expect(() => loadConfig({ ...base, LOGIN_PASSWORD_HASH: hash })).toThrow(/LOGIN_PASSWORD_HASH.*\$argon2id\$/);
+    });
+
+    it('does not echo the rejected value', () => {
+      expect(() => loadConfig({ ...base, LOGIN_PASSWORD_HASH: 'secret-ish' })).not.toThrow(/secret-ish/);
+    });
+
+    it('accepts an argon2id hash and leaves dev/test unchecked', () => {
+      expect(loadConfig({ ...base, LOGIN_PASSWORD_HASH: ARGON_HASH }).loginPasswordHash).toBe(ARGON_HASH);
+      expect(loadConfig({ NODE_ENV: 'test', LOGIN_PASSWORD_HASH: 'h' }).loginPasswordHash).toBe('h');
+    });
   });
 });

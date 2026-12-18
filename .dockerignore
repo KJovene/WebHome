@@ -1,0 +1,23 @@
+# Contexte de build Docker : jamais de secret ni de base de données dans l'image.
+.env*
+*.pem
+node_modules
+dist
+data
+*.db
+*.db-shm
+*.db-wal
+*.tsbuildinfo
+.vitest
+coverage
+docs
+.git
+.github
+.claude
+.superpowers
+.vscode
+.idea
+.DS_Store
+npm-debug.log*
+Dockerfile
+.dockerignore
