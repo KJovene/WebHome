@@ -37,6 +37,36 @@ describe('computeSessions status rules', () => {
     const s = one([ev('Notification', NOW - 30 * MIN, { notificationType: 'permission_prompt' })]);
     expect(s?.status).toBe('waiting');
   });
+  it('a waiting session silent for 59 min is still waiting', () => {
+    const s = one([ev('PreToolUse', NOW - 70 * MIN), ev('Notification', NOW - 59 * MIN, { notificationType: 'permission_prompt', message: 'ok ?' })]);
+    expect(s).toMatchObject({ status: 'waiting', waitingMessage: 'ok ?' });
+  });
+  it('a waiting session silent for 61 min falls back to idle since its last status event', () => {
+    const asked = NOW - 61 * MIN;
+    const s = one([
+      ev('PreToolUse', NOW - 70 * MIN),
+      ev('Notification', asked, { notificationType: 'permission_prompt', message: 'ok ?' }),
+      ev('SubagentStop', NOW - 1_000), // not status-relevant: does not reset the clock
+    ]);
+    expect(s).toMatchObject({ status: 'idle', idleSince: asked });
+    expect(s?.waitingMessage).toBeUndefined();
+    expect(isShown(s!, NOW)).toBe(false);
+  });
+  it('an idle_prompt while waiting keeps the session waiting (and its message)', () => {
+    const s = one([
+      ev('PreToolUse', NOW - 9_000),
+      ev('Notification', NOW - 8_000, { notificationType: 'permission_prompt', message: 'Autoriser ?' }),
+      ev('Notification', NOW - 2_000, { notificationType: 'idle_prompt' }),
+    ]);
+    expect(s).toMatchObject({ status: 'waiting', waitingMessage: 'Autoriser ?' });
+  });
+  it('an idle_prompt does not reset the 60 min waiting clock', () => {
+    const s = one([
+      ev('Notification', NOW - 61 * MIN, { notificationType: 'permission_prompt' }),
+      ev('Notification', NOW - 60 * MIN, { notificationType: 'idle_prompt' }),
+    ]);
+    expect(s).toMatchObject({ status: 'idle', idleSince: NOW - 61 * MIN });
+  });
   it('a waiting session older than 2 h ends', () => {
     expect(computeSessions([ev('Notification', NOW - 121 * MIN, { notificationType: 'permission_prompt' })], NOW)).toEqual([]);
   });

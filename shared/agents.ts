@@ -3,6 +3,8 @@ import type { AgentEvent, AgentSession } from './types.js';
 export const WAITING_TYPES = ['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input'];
 
 const WORKING_SILENCE_MS = 10 * 60_000;
+/** A session killed during a permission prompt sends nothing more: stop showing it as blocked after 1 h. */
+const WAITING_SILENCE_MS = 60 * 60_000;
 const SESSION_TTL_MS = 2 * 60 * 60_000;
 const IDLE_SHOWN_MS = 60_000;
 
@@ -43,7 +45,8 @@ function deriveSession(events: AgentEvent[], now: number): AgentSession | null {
       case 'Notification':
         if (e.notificationType && WAITING_TYPES.includes(e.notificationType)) {
           status = 'waiting'; idleSince = undefined; waitingMessage = e.message; statusTs = e.ts;
-        } else if (e.notificationType === 'idle_prompt') {
+        } else if (e.notificationType === 'idle_prompt' && status !== 'waiting') {
+          // While blocked on a question, the « waiting for your input » reminder must not hide it.
           status = 'idle'; idleSince = e.ts; waitingMessage = undefined; statusTs = e.ts;
         }
         break;
@@ -61,6 +64,9 @@ function deriveSession(events: AgentEvent[], now: number): AgentSession | null {
   const quietSince = statusTs ?? last.ts;
   if (status === 'ended' || now - quietSince > SESSION_TTL_MS) return null;
   if (status === 'working' && now - quietSince > WORKING_SILENCE_MS) {
+    status = 'idle'; idleSince = quietSince;
+  }
+  if (status === 'waiting' && now - quietSince > WAITING_SILENCE_MS) {
     status = 'idle'; idleSince = quietSince;
   }
 

@@ -180,7 +180,7 @@ coupe pas la connexion ; reconnexion automatique côté navigateur avec reprise 
 | État | Règle | Affichage |
 |---|---|---|
 | `working` | dernier événement = `UserPromptSubmit` / `PreToolUse` / `PostToolUse` | pastille verte qui pulse |
-| `waiting` | dernier événement = `Notification` de type demande d'autorisation ou question (`permission_prompt`, `elicitation_dialog`) : l'agent est **bloqué en pleine tâche** | pastille orange fixe + message : « attend ta réponse » |
+| `waiting` | dernier événement = `Notification` de type demande d'autorisation ou question (`permission_prompt`, `elicitation_dialog`) : l'agent est **bloqué en pleine tâche** (un `idle_prompt` reçu pendant l'attente ne change rien) ; sans nouvel événement d'état pendant 60 min, repasse `idle` (session sans doute tuée pendant la question) | pastille orange fixe + message : « attend ta réponse » |
 | `idle` | dernier événement = `Stop`, ou `Notification` de type `idle_prompt` (le rappel « Claude attend ton message » envoyé ~60 s après chaque fin de tour), ou rien depuis 10 min : c'est **à toi de jouer**, mais rien n'est bloqué | pastille bleue atténuée |
 | `ended` | `SessionEnd`, ou rien depuis 2 h | n'est plus affichée |
 
