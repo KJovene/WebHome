@@ -9,7 +9,7 @@ import { SessionStore } from './auth/sessions.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { every } from './jobs.js';
-import { FeedPoller } from './feeds/poller.js';
+import { FeedPoller, NEWS_PER_CATEGORY } from './feeds/poller.js';
 import { KumaPoller } from './kuma/metrics.js';
 import { loadFeeds, loadLinks } from './siteConfig.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -21,7 +21,6 @@ const EVENT_RETENTION_MS = 48 * HOUR_MS;
 const VPS_INTERVAL_MS = 10_000;
 const KUMA_INTERVAL_MS = 30_000;
 const FEEDS_INTERVAL_MS = 15 * 60_000;
-const NEWS_PER_CATEGORY = 14;
 
 const config = loadConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });

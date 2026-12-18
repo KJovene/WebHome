@@ -7,8 +7,25 @@ const STATE_LABEL: Record<AgentSession['status'], string> = {
 
 const tools = (n: number) => `${n} ${n > 1 ? 'outils' : 'outil'}`;
 
+function ToolLine({ s }: { s: AgentSession }) {
+  if (!s.lastTool) return null;
+  return (
+    <p className="agent-tool" title={s.lastTarget ? `${s.lastTool} · ${s.lastTarget}` : s.lastTool}>
+      <span className="agent-tool-name">{s.lastTool}</span>
+      {s.lastTarget && <span className="agent-tool-target">{s.lastTarget}</span>}
+    </p>
+  );
+}
+
+interface Props {
+  session: AgentSession;
+  now: number;
+  /** Agents page: the last tool stays visible under the question of a waiting session. */
+  detailed?: boolean;
+}
+
 /** One Claude Code session: where, what it was asked, what it is doing, for how long. */
-export function AgentCard({ session: s, now }: { session: AgentSession; now: number }) {
+export function AgentCard({ session: s, now, detailed = false }: Props) {
   const waiting = s.status === 'waiting';
   return (
     <article className="agent" data-status={s.status} aria-label={`${s.project} : ${STATE_LABEL[s.status]}`}>
@@ -21,19 +38,13 @@ export function AgentCard({ session: s, now }: { session: AgentSession; now: num
 
       <p className="agent-task" title={s.task}>{s.task ?? 'session ouverte'}</p>
 
-      {waiting ? (
+      {waiting && (
         <div className="agent-wait">
           <p className="agent-wait-label">{STATE_LABEL.waiting}</p>
           {s.waitingMessage && <p className="agent-wait-message" title={s.waitingMessage}>{s.waitingMessage}</p>}
         </div>
-      ) : (
-        s.lastTool && (
-          <p className="agent-tool" title={s.lastTarget ? `${s.lastTool} · ${s.lastTarget}` : s.lastTool}>
-            <span className="agent-tool-name">{s.lastTool}</span>
-            {s.lastTarget && <span className="agent-tool-target">{s.lastTarget}</span>}
-          </p>
-        )
       )}
+      {(!waiting || detailed) && <ToolLine s={s} />}
 
       <footer className="agent-meta">
         <span title="durée de la session">{durationFr(now - s.startedAt)}</span>

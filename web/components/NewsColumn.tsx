@@ -1,15 +1,15 @@
 import { useId } from 'react';
 import type { FeedItem, NewsCategory } from '../../shared/types';
-import { relativeFr } from '../lib/time';
+import { NEWS_NEW_MS, relativeFr } from '../lib/time';
+
+/** Column order, overview and veille page alike. */
+export const NEWS_COLUMNS: NewsCategory[] = ['badminton', 'devweb', 'cyber'];
 
 const NEWS_TITLES: Record<NewsCategory, string> = {
   badminton: 'Badminton',
   devweb: 'Dev web',
   cyber: 'Cyber',
 };
-
-/** Items younger than this get the « nouveau » dot. */
-const NEW_MS = 6 * 60 * 60_000;
 
 /** The server already keeps only http(s) links; checked again here before it becomes an href. */
 function safeHref(link: string): string | null {
@@ -22,7 +22,7 @@ function safeHref(link: string): string | null {
 }
 
 function NewsRow({ item, now }: { item: FeedItem; now: number }) {
-  const isNew = item.publishedAt !== null && now - item.publishedAt < NEW_MS;
+  const isNew = item.publishedAt !== null && now - item.publishedAt < NEWS_NEW_MS;
   const href = safeHref(item.link);
   // Titles are untrusted feed text: rendered as React text only, never as HTML.
   const body = (

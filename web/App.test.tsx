@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { DashboardState } from '../shared/types';
 import { App } from './App';
 import { FakeEventSource } from './testing/FakeEventSource';
@@ -15,6 +15,7 @@ const json = (body: unknown, status = 200) =>
 
 describe('App', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', '/');
     FakeEventSource.reset();
     vi.stubGlobal('EventSource', FakeEventSource);
   });
@@ -45,9 +46,11 @@ describe('App', () => {
     await screen.findByRole('link', { name: 'GitHub' });
     const root = container.querySelector('[data-agents]')!;
     expect(root.getAttribute('data-agents')).toBe('off');
-    for (const area of ['header', 'agents', 'activity', 'news', 'links']) {
+    for (const area of ['agents', 'activity', 'news', 'links']) {
       expect(root.querySelector(`.area-${area}`), area).not.toBeNull();
     }
+    // The header sits above every page, outside the overview grid.
+    expect(container.querySelector('.area-header .topbar')).not.toBeNull();
     expect(screen.getByText('état inconnu')).toBeTruthy();
   });
 
@@ -103,5 +106,116 @@ describe('App', () => {
     expect(window.location.pathname).toBe('/login');
     expect(es.readyState).toBe(FakeEventSource.CLOSED);
     expect(document.title).toBe('titre initial');
+  });
+
+  describe('side panel and pages', () => {
+    const working = {
+      sessionId: 's1', project: 'WebHome', status: 'working' as const, task: 'écrire le panneau',
+      startedAt: Date.now() - 60_000, lastEventAt: Date.now(), toolCount: 3,
+    };
+    const nav = () => screen.getByRole('navigation', { name: 'Rubriques' });
+    const entry = (name: RegExp) => within(nav()).getByRole('link', { name });
+
+    it('opens on the overview with the side panel', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => json(state)));
+      const { container } = render(<App />);
+      await screen.findByRole('navigation', { name: 'Rubriques' });
+      expect(entry(/^Vue d'ensemble/).getAttribute('aria-current')).toBe('page');
+      expect(container.querySelector('.dash')).not.toBeNull();
+    });
+
+    it('moves between pages without reloading and keeps the one live stream', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, agents: [working] })));
+      render(<App />);
+      await screen.findByRole('navigation', { name: 'Rubriques' });
+      act(() => { FakeEventSource.last.open(); });
+
+      fireEvent.click(entry(/^Veille/));
+      expect(window.location.pathname).toBe('/veille');
+      expect(screen.getByRole('region', { name: 'Badminton' })).toBeTruthy();
+      expect(entry(/^Veille/).getAttribute('aria-current')).toBe('page');
+
+      fireEvent.click(entry(/^Agents/));
+      expect(window.location.pathname).toBe('/agents');
+      expect(screen.getByRole('article', { name: 'WebHome : en cours' })).toBeTruthy();
+
+      fireEvent.click(entry(/^VPS/));
+      expect(screen.getByRole('region', { name: 'serveur' })).toBeTruthy();
+
+      // Back button.
+      act(() => {
+        window.history.replaceState(null, '', '/veille');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(screen.getByRole('region', { name: 'Badminton' })).toBeTruthy();
+
+      expect(FakeEventSource.instances).toHaveLength(1);
+      expect(FakeEventSource.last.readyState).toBe(FakeEventSource.OPEN);
+      // Header and tab title on every page.
+      expect(screen.getByText('● 1 en cours')).toBeTruthy();
+      expect(document.title).toBe('● 1 agent · WebHome');
+    });
+
+    it('applies live messages on a detail page', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => json(state)));
+      window.history.replaceState(null, '', '/agents');
+      render(<App />);
+      expect(await screen.findByText('aucun agent en cours')).toBeTruthy();
+      act(() => {
+        FakeEventSource.last.open();
+        FakeEventSource.last.send('agents', { type: 'agents', agents: [working] });
+      });
+      expect(screen.getByRole('article', { name: 'WebHome : en cours' })).toBeTruthy();
+      expect(entry(/^Agents/).getAttribute('aria-label')).toBe('Agents, 1 en cours');
+    });
+
+    it('opens the page given in the address', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => json(state)));
+      window.history.replaceState(null, '', '/vps');
+      render(<App />);
+      expect(await screen.findByRole('region', { name: 'serveur' })).toBeTruthy();
+      expect(window.location.pathname).toBe('/vps');
+    });
+
+    it('sends an unknown address to the overview', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => json(state)));
+      window.history.replaceState(null, '', '/nimporte');
+      const { container } = render(<App />);
+      await screen.findByRole('navigation', { name: 'Rubriques' });
+      expect(window.location.pathname).toBe('/');
+      expect(container.querySelector('.dash')).not.toBeNull();
+    });
+
+    it('comes back to the page the user was on after logging in', async () => {
+      let authed = false;
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === '/api/login') { authed = true; return new Response(null, { status: 204 }); }
+        return authed ? json(state) : json({ error: 'unauthorized' }, 401);
+      }));
+      window.history.replaceState(null, '', '/veille');
+      render(<App />);
+      fireEvent.change(await screen.findByLabelText('Mot de passe'), { target: { value: 'pw' } });
+      expect(window.location.pathname).toBe('/login');
+      fireEvent.click(screen.getByRole('button', { name: 'Se connecter' }));
+      expect(await screen.findByRole('region', { name: 'Badminton' })).toBeTruthy();
+      expect(window.location.pathname).toBe('/veille');
+    });
+
+    it('comes back to the current page after a session expiry on the stream', async () => {
+      let authed = true;
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === '/api/login') { authed = true; return new Response(null, { status: 204 }); }
+        return authed ? json(state) : json({ error: 'unauthorized' }, 401);
+      }));
+      render(<App />);
+      await screen.findByRole('navigation', { name: 'Rubriques' });
+      fireEvent.click(entry(/^VPS/));
+      authed = false;
+      act(() => { FakeEventSource.last.fail(); });
+      fireEvent.change(await screen.findByLabelText('Mot de passe'), { target: { value: 'pw' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Se connecter' }));
+      expect(await screen.findByRole('region', { name: 'serveur' })).toBeTruthy();
+      expect(window.location.pathname).toBe('/vps');
+    });
   });
 });

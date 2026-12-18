@@ -19,7 +19,7 @@ export function AgentsSummary({ sessions }: { sessions: AgentSession[] }) {
 }
 
 /** Cards of the sessions shown, oldest first so they keep their place as events arrive. */
-export function AgentsPanel({ sessions, now }: { sessions: AgentSession[]; now: number }) {
+export function AgentsPanel({ sessions, now, detailed = false }: { sessions: AgentSession[]; now: number; detailed?: boolean }) {
   const ordered = [...sessions].sort((a, b) => a.startedAt - b.startedAt || a.sessionId.localeCompare(b.sessionId));
   return (
     <div className="panel" data-accent="green">
@@ -28,7 +28,7 @@ export function AgentsPanel({ sessions, now }: { sessions: AgentSession[]; now: 
         <span className="panel-title-aside"><AgentsSummary sessions={sessions} /></span>
       </h2>
       <div className="agents-grid">
-        {ordered.map((s) => <AgentCard key={s.sessionId} session={s} now={now} />)}
+        {ordered.map((s) => <AgentCard key={s.sessionId} session={s} now={now} detailed={detailed} />)}
       </div>
     </div>
   );

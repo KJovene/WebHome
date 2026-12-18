@@ -2,6 +2,9 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
+/** A news title younger than this is « nouveau » (dot in its column, count in the side panel). */
+export const NEWS_NEW_MS = 6 * HOUR;
+
 /** Age of `ts` relative to `now`, in short French: "à l'instant", "il y a 5 min", "il y a 2 h", "il y a 3 j". */
 export function relativeFr(ts: number, now: number): string {
   const ago = now - ts;

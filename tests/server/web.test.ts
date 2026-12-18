@@ -25,7 +25,7 @@ afterEach(() => { db.close(); });
 const app = () => createApp({ config: loadConfig({ NODE_ENV: 'test' }), db, webRoot });
 
 describe('static SPA', () => {
-  it.each(['/', '/login', '/some/deep/path'])('serves index.html on %s without a session', async (path) => {
+  it.each(['/', '/login', '/veille', '/agents', '/vps', '/some/deep/path'])('serves index.html on %s without a session', async (path) => {
     const res = await app().request(path);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toMatch(/text\/html/);

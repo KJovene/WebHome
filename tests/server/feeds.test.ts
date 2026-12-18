@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDb, type Db } from '../../server/db.js';
 import { parseFeed } from '../../server/feeds/parse.js';
-import { FeedPoller, headlineKey, type FeedConfig } from '../../server/feeds/poller.js';
+import { FeedPoller, NEWS_PER_CATEGORY, headlineKey, type FeedConfig } from '../../server/feeds/poller.js';
 import { loadFeeds, loadLinks } from '../../server/siteConfig.js';
 
 const fx = (name: string): string =>
@@ -166,6 +166,17 @@ describe('FeedPoller', () => {
     const poller = new FeedPoller(db, [feed], (async () => xmlRes(fx('google.xml'))) as unknown as typeof fetch);
     await poller.refreshAll();
     expect(poller.snapshot(14).news.badminton[0]!.source).toBe('Le Monde');
+  });
+
+  it('serves up to 30 titles per column (the veille page; the overview slices them)', async () => {
+    const items = Array.from({ length: 45 }, (_, i) =>
+      `<item><title>titre ${i}</title><link>https://e.com/${i}</link><pubDate>${new Date(Date.UTC(2026, 0, 1, 0, i)).toUTCString()}</pubDate></item>`).join('');
+    const poller = new FeedPoller(db, [feedA], (async () => xmlRes(`<rss><channel>${items}</channel></rss>`)) as unknown as typeof fetch);
+    await poller.refreshAll();
+    expect(NEWS_PER_CATEGORY).toBe(30);
+    const { news } = poller.snapshot(NEWS_PER_CATEGORY);
+    expect(news.devweb).toHaveLength(30);
+    expect(news.devweb[0]!.title).toBe('titre 44');
   });
 
   it('keeps only the 50 newest items per source', async () => {

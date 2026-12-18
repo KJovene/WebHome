@@ -1,7 +1,7 @@
 import type { LinkGroup, MonitorStatus, VpsPoint, VpsSnapshot } from '../../shared/types';
 
-type DotState = 'up' | 'down' | 'unknown';
-interface Dot { name: string; state: DotState; detail: string }
+export type DotState = 'up' | 'down' | 'unknown';
+interface Dot { name: string; state: DotState; detail: string; monitor?: MonitorStatus }
 
 /**
  * One dot per monitored site: first the monitors named in the links (in link order), then any
@@ -19,11 +19,11 @@ export function monitorDots(monitors: MonitorStatus[] | null, links: LinkGroup[]
     const parts = [m.up ? 'en ligne' : 'hors ligne'];
     if (m.responseMs !== undefined) parts.push(`${Math.round(m.responseMs)} ms`);
     if (m.certDays !== undefined) parts.push(`certificat ${Math.floor(m.certDays)} j`);
-    return { name, state: m.up ? 'up' : 'down', detail: parts.join(', ') };
+    return { name, state: m.up ? 'up' : 'down', detail: parts.join(', '), monitor: m };
   });
 }
 
-const level = (pct: number) => (pct >= 90 ? 'crit' : pct >= 75 ? 'warn' : 'ok');
+export const level = (pct: number) => (pct >= 90 ? 'crit' : pct >= 75 ? 'warn' : 'ok');
 
 function uptime(seconds: number): string {
   const days = Math.floor(seconds / 86_400);
@@ -45,23 +45,34 @@ export function downsample(history: VpsPoint[], max = SPARK_POINTS): VpsPoint[] 
   });
 }
 
-function points(history: VpsPoint[], key: 'cpu' | 'mem'): string {
-  const step = SPARK_W / (history.length - 1);
+type Series = 'cpu' | 'mem';
+
+function points(history: VpsPoint[], key: Series, width: number, height: number): string {
+  const step = width / (history.length - 1);
   return history
     .map((p, i) => {
-      const y = SPARK_H - (Math.min(Math.max(p[key], 0), 100) / 100) * (SPARK_H - 1) - 0.5;
+      const y = height - (Math.min(Math.max(p[key], 0), 100) / 100) * (height - 1) - 0.5;
       return `${(i * step).toFixed(1)},${y.toFixed(1)}`;
     })
     .join(' ');
 }
 
-function Sparkline({ history }: { history: VpsPoint[] }) {
+interface SparklineProps {
+  history: VpsPoint[];
+  /** Drawn in this order (the last one on top). */
+  series?: Series[];
+  width?: number;
+  height?: number;
+}
+
+/** The last hour as a line on a 0–100 % scale; nothing until two samples are known. */
+export function Sparkline({ history, series = ['mem', 'cpu'], width = SPARK_W, height = SPARK_H }: SparklineProps) {
   if (history.length < 2) return null;
   const line = downsample(history);
   return (
-    <svg className="spark" viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} width={SPARK_W} height={SPARK_H} aria-hidden="true">
-      <polyline className="spark-mem" points={points(line, 'mem')} />
-      <polyline className="spark-cpu" points={points(line, 'cpu')} />
+    <svg className="spark" viewBox={`0 0 ${width} ${height}`} width={width} height={height}
+      preserveAspectRatio="none" aria-hidden="true">
+      {series.map((key) => <polyline key={key} className={`spark-${key}`} points={points(line, key, width, height)} />)}
     </svg>
   );
 }

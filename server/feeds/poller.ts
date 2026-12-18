@@ -9,6 +9,8 @@ const TIMEOUT_MS = 10_000;
 const MAX_BODY = 5_000_000;
 const KEEP_PER_SOURCE = 50;
 const CATEGORIES: NewsCategory[] = ['badminton', 'devweb', 'cyber'];
+/** Titles served per column: the veille page shows them all, the overview its first 8 or 14. */
+export const NEWS_PER_CATEGORY = 30;
 
 interface MetaRow { etag: string | null; last_modified: string | null }
 interface ItemRow { id: string; category: NewsCategory; source: string; title: string; link: string; published_at: number | null }
