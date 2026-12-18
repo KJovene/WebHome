@@ -82,9 +82,12 @@ describe('KumaPoller', () => {
   });
 
   it('returns null without calling fetch when no URL is configured', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const f = vi.fn();
     const p = new KumaPoller(undefined, 'key', f as unknown as typeof fetch);
     expect(await p.poll()).toBeNull();
     expect(f).not.toHaveBeenCalled();
+    expect(errors).toHaveBeenCalledWith('Kuma poll failed:', 'no Kuma URL configured');
+    errors.mockRestore();
   });
 });

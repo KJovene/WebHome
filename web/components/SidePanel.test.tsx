@@ -44,9 +44,17 @@ describe('SidePanel', () => {
     const onNavigate = vi.fn();
     render(<SidePanel route="/" onNavigate={onNavigate} badges={quiet} />);
     const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
-    link(/^VPS/).dispatchEvent(click);
+    // Read the outcome once React is done, then cancel: jsdom cannot open a tab and would log it.
+    let preventedByApp: boolean | undefined;
+    const record = (e: Event) => { preventedByApp = e.defaultPrevented; e.preventDefault(); };
+    window.addEventListener('click', record);
+    try {
+      link(/^VPS/).dispatchEvent(click);
+    } finally {
+      window.removeEventListener('click', record);
+    }
     expect(onNavigate).not.toHaveBeenCalled();
-    expect(click.defaultPrevented).toBe(false);
+    expect(preventedByApp).toBe(false);
   });
 
   it('shows no badge when there is nothing to report', () => {
