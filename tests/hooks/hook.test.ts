@@ -208,6 +208,8 @@ describe('masking', () => {
     ['psql postgres://admin:S3cretPw@db:5432/x', 'psql postgres://[masqué]@db:5432/x'],
     ['curl -u kevin:hunter2 https://x', 'curl -u [masqué] https://x'],
     ['Authorization: Basic YWRtaW46cGFzcw==', 'Authorization: [masqué]'],
+    ['authorization:basic YWRtaW46cGFzcw==', 'authorization:[masqué]'],
+    ['Basic YWRtaW46cGFzcw==', 'Basic [masqué]'],
     ['wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'],
   ])('masks %s', async (secret, masked = '[masqué]') => {
     captured = [];
@@ -217,6 +219,17 @@ describe('masking', () => {
     runHook(stdin);
     const [c] = await waitForRequests(1);
     expect(c!.body.prompt).toBe(`avant ${masked} après`);
+  });
+
+  it.each([
+    ['basic setup'],
+    ['Basic Setup'],
+    ['Basic authentication is fine'],
+  ])('does not mask the plain words %s', async (words) => {
+    captured = [];
+    runHook(JSON.stringify({ session_id: 's', cwd: '/w/p', hook_event_name: 'UserPromptSubmit', prompt: `avant ${words} après` }));
+    const [c] = await waitForRequests(1);
+    expect(c!.body.prompt).toBe(`avant ${words} après`);
   });
 
   it.each([
