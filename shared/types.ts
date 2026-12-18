@@ -16,7 +16,10 @@ export interface AgentSession {
 }
 export interface VpsPoint { ts: number; cpu: number; mem: number }
 export interface VpsSnapshot { cpuPct: number; memPct: number; diskPct: number; load1: number;
-  uptimeS: number; history: VpsPoint[] }
+  uptimeS: number;
+  /** /api/state: the last hour (≤ 360 points). SSE `vps` message: only the newest point, which the
+   *  client appends to its buffer (shared/vps.ts mergeVps). */
+  history: VpsPoint[] }
 export interface MonitorStatus { name: string; up: boolean; responseMs?: number; certDays?: number }
 export type NewsCategory = 'badminton' | 'devweb' | 'cyber';
 export interface FeedItem { id: string; category: NewsCategory; source: string; title: string;

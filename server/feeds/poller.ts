@@ -55,12 +55,33 @@ export function headlineKey(title: string, sources: ReadonlySet<string>): string
 }
 
 export class FeedPoller {
+  /** Configured feed URLs as a JSON array, for `json_each` in queries. */
+  private readonly configured: string;
+
   constructor(
     private readonly db: Db,
     private readonly feeds: FeedConfig[],
     private readonly fetchFn: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.configured = JSON.stringify([...new Set(feeds.map((f) => f.url))]);
+    this.reconcile();
+  }
+
+  /**
+   * Boot-time cleanup after config/feeds.json changed: items (and conditional-request state, or a
+   * re-added feed would get a 304 and stay empty) of removed feeds go; a feed moved to another
+   * column takes its items with it.
+   */
+  private reconcile(): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM feed_items WHERE feed_url NOT IN (SELECT value FROM json_each(?))').run(this.configured);
+      this.db.prepare('DELETE FROM feed_meta WHERE url NOT IN (SELECT value FROM json_each(?))').run(this.configured);
+      // A URL listed twice keeps the last column, as the refresh upsert does.
+      const move = this.db.prepare('UPDATE feed_items SET category = ? WHERE feed_url = ? AND category <> ?');
+      for (const f of this.feeds) move.run(f.category, f.url, f.category);
+    })();
+  }
 
   /** Sequential; never throws, a failing feed only records its error. */
   async refreshAll(): Promise<void> {
@@ -131,10 +152,12 @@ export class FeedPoller {
   snapshot(perCategory: number): { news: News; feedErrors: FeedError[] } {
     const news: News = { badminton: [], devweb: [], cyber: [] };
     const select = this.db.prepare(
-      'SELECT id, category, source, title, link, published_at FROM feed_items WHERE category = ? ORDER BY published_at IS NULL, published_at DESC, fetched_at DESC, id',
+      `SELECT id, category, source, title, link, published_at FROM feed_items
+       WHERE category = ? AND feed_url IN (SELECT value FROM json_each(?))
+       ORDER BY published_at IS NULL, published_at DESC, fetched_at DESC, id`,
     );
     for (const cat of CATEGORIES) {
-      const rows = select.all(cat) as ItemRow[];
+      const rows = select.all(cat, this.configured) as ItemRow[];
       const sources = new Set(rows.map((r) => r.source.trim().toLowerCase()));
       // The same story can come from several feeds or outlets of a category: keep the first (newest)
       // occurrence of each link and of each headline. Done before the cap so columns still fill up.

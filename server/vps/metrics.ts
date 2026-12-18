@@ -1,8 +1,9 @@
 import { readFile as fsReadFile, statfs as fsStatfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { VpsPoint, VpsSnapshot } from '../../shared/types.js';
+import { VPS_HISTORY_LIMIT } from '../../shared/vps.js';
 
-export const HISTORY_LIMIT = 360; // 1 h at one sample every 10 s
+export const HISTORY_LIMIT = VPS_HISTORY_LIMIT;
 
 export function parseMeminfo(text: string): { totalKb: number; availableKb: number } {
   const field = (name: string): number => {

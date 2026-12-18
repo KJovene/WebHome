@@ -204,6 +204,27 @@ describe('GET /api/stream', () => {
     await reader.cancel();
   });
 
+  it('vps messages carry only the newest history point; /api/state keeps the whole hour', async () => {
+    const history = Array.from({ length: 360 }, (_, i) => ({ ts: 1_000 + i * 10_000, cpu: i % 100, mem: 50 }));
+    const vps = { cpuPct: 12, memPct: 50, diskPct: 40, load1: 0.5, uptimeS: 99, history };
+    const res = await app.request('/api/stream', { headers: { cookie } });
+    const reader = res.body!.getReader();
+    await readUntil(reader, (t) => t.includes(': connected'));
+    hub.publish({ type: 'vps', vps });
+    const text = await readUntil(reader, (t) => t.includes('event: vps') && t.includes('\n\n', t.indexOf('data:')));
+    const data = JSON.parse(text.split('\n').find((l) => l.startsWith('data: {"type":"vps"'))!.slice('data: '.length));
+    expect(data.vps).toEqual({ ...vps, history: [history[359]] });
+    expect(vps.history).toHaveLength(360); // the published snapshot is not mutated
+    await reader.cancel();
+
+    const withVps = createApp({
+      config: { ...loadConfig({ NODE_ENV: 'test' }), loginPasswordHash: hash }, db, hub, events: store,
+      providers: { vps: () => vps, monitors: () => null, news: () => ({ news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [] }), links: () => [] },
+    });
+    const s = (await (await withVps.request('/api/state', { headers: { cookie } })).json()) as DashboardState;
+    expect(s.vps?.history).toHaveLength(360);
+  });
+
   it('sends an agents heartbeat (no id, no event) every 25 s', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const res = await app.request('/api/stream', { headers: { cookie } });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isShown } from '../shared/agents';
+import { mergeVps } from '../shared/vps';
 import type { AgentEvent, DashboardState, StreamMessage } from '../shared/types';
 import { connectStream, fetchState, logout, type StreamStatus } from './api';
 import { AgentsSummary } from './components/AgentsPanel';
@@ -43,8 +44,8 @@ function applyMessage(s: DashboardState, m: StreamMessage): DashboardState {
       if (!e || s.activity.some((a) => a.id === e.id)) return { ...s, agents: m.agents };
       return { ...s, agents: m.agents, activity: [e, ...s.activity].sort(newestFirst).slice(0, ACTIVITY_BUFFER) };
     }
-    case 'vps':
-      return { ...s, vps: m.vps };
+    case 'vps': // newest point only: appended to the hour already on screen
+      return { ...s, vps: mergeVps(s.vps, m.vps) };
     case 'monitors':
       return { ...s, monitors: m.monitors };
     case 'news':

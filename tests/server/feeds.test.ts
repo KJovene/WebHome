@@ -269,6 +269,54 @@ describe('FeedPoller isolation and limits', () => {
   });
 });
 
+describe('FeedPoller and config changes (boot reconciliation)', () => {
+  let db: Db;
+  beforeEach(() => { db = openDb(':memory:'); });
+  const asFetch = (f: unknown): typeof fetch => f as typeof fetch;
+  const rows = () => db.prepare('SELECT feed_url, category FROM feed_items ORDER BY feed_url, id').all() as { feed_url: string; category: string }[];
+  const metaUrls = () => (db.prepare('SELECT url FROM feed_meta ORDER BY url').all() as { url: string }[]).map((r) => r.url);
+
+  it('drops the items of a feed removed from the config, and its conditional-request state', async () => {
+    const gone: FeedConfig = { category: 'devweb', source: 'Gone', url: 'https://gone.test/rss' };
+    const kept: FeedConfig = { category: 'devweb', source: 'Kept', url: 'https://kept.test/rss' };
+    const both = new FeedPoller(db, [gone, kept], asFetch(async () => xmlRes(fx('rss.xml'), { etag: '"v1"' })));
+    await both.refreshAll();
+    expect(new Set(rows().map((r) => r.feed_url))).toEqual(new Set([gone.url, kept.url]));
+
+    const after = new FeedPoller(db, [kept], asFetch(async () => xmlRes(fx('rss.xml'))));
+    expect(new Set(rows().map((r) => r.feed_url))).toEqual(new Set([kept.url]));
+    expect(metaUrls()).toEqual([kept.url]);
+    expect(after.snapshot(14).news.devweb.map((i) => i.source)).toEqual(['Kept', 'Kept']);
+  });
+
+  it('moves the items of a feed configured in another column', async () => {
+    const before: FeedConfig = { category: 'devweb', source: 'Mover', url: 'https://mover.test/rss' };
+    await new FeedPoller(db, [before], asFetch(async () => xmlRes(fx('rss.xml')))).refreshAll();
+    const moved = new FeedPoller(db, [{ ...before, category: 'cyber' }], asFetch(async () => xmlRes(fx('rss.xml'))));
+    expect(rows().map((r) => r.category)).toEqual(['cyber', 'cyber']);
+    const { news } = moved.snapshot(14);
+    expect(news.devweb).toEqual([]);
+    expect(news.cyber.map((i) => i.category)).toEqual(['cyber', 'cyber']);
+  });
+
+  it('snapshot only serves configured feeds, even for rows written behind its back', async () => {
+    const feed: FeedConfig = { category: 'devweb', source: 'Mine', url: 'https://mine.test/rss' };
+    const poller = new FeedPoller(db, [feed], asFetch(async () => xmlRes(fx('rss.xml'))));
+    await poller.refreshAll();
+    db.prepare(`INSERT INTO feed_items (feed_url, id, category, source, title, link, published_at, fetched_at)
+                VALUES ('https://stranger.test/rss', 'x', 'devweb', 'Stranger', 'Intrus', 'https://s.test/1', ?, ?)`)
+      .run(Date.UTC(2030, 0, 1), Date.now());
+    expect(poller.snapshot(14).news.devweb.map((i) => i.source)).toEqual(['Mine', 'Mine']);
+  });
+
+  it('an empty config empties the cache', async () => {
+    const feed: FeedConfig = { category: 'devweb', source: 'Mine', url: 'https://mine.test/rss' };
+    await new FeedPoller(db, [feed], asFetch(async () => xmlRes(fx('rss.xml')))).refreshAll();
+    new FeedPoller(db, []);
+    expect(rows()).toEqual([]);
+  });
+});
+
 describe('site config', () => {
   it('loads and validates the shipped config files', () => {
     const feeds = loadFeeds();

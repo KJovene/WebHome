@@ -4,6 +4,7 @@ import type { EventStore } from './agents/store.js';
 import type { SessionStore } from './auth/sessions.js';
 import type { Hub } from './agents/hub.js';
 import { computeSessions } from '../shared/agents.js';
+import { vpsForStream } from '../shared/vps.js';
 import type { DashboardState, FeedError, LinkGroup, MonitorStatus, StreamMessage, VpsSnapshot } from '../shared/types.js';
 
 export interface StateProviders {
@@ -67,7 +68,9 @@ export function createStreamRoutes({ events, hub, providers, requireSession, ses
 
       // Writes are chained so concurrent publishes never interleave on the wire.
       let chain: Promise<unknown> = Promise.resolve();
-      const send = (m: StreamMessage) => {
+      const send = (published: StreamMessage) => {
+        // Every 10 s: the newest VPS point only, not the whole hour (the client appends it).
+        const m: StreamMessage = published.type === 'vps' ? { ...published, vps: vpsForStream(published.vps) } : published;
         chain = chain
           .then(() => stream.writeSSE({
             event: m.type,
