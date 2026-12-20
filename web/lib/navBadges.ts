@@ -20,7 +20,7 @@ export function navBadges(state: DashboardState, now: number): NavBadges {
 
   let veille = 0;
   for (const items of Object.values(state.news)) {
-    for (const i of items) if (i.publishedAt !== null && now - i.publishedAt < NEWS_NEW_MS) veille++;
+    for (const i of items) if (now - i.publishedAt < NEWS_NEW_MS) veille++;
   }
 
   return { agents: { count: running.length, tone }, vps, veille };

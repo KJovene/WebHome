@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentSession, DashboardState, FeedItem, NewsCategory } from '../../shared/types';
+import type { AgentEvent, AgentSession, DashboardState, NewsCategory, NewsTopic } from '../../shared/types';
 
 /** Shared fixtures for the page tests. */
 export const NOW = new Date(2026, 11, 17, 14, 32, 0).getTime();
@@ -17,14 +17,14 @@ export const event = (id: number, extra: Partial<AgentEvent> = {}): AgentEvent =
 });
 
 /** `count` items of one category, one hour apart, newest first. */
-export const newsItems = (category: NewsCategory, count: number, firstAgeMs = HOUR): FeedItem[] =>
+export const newsItems = (category: NewsCategory, count: number, firstAgeMs = HOUR): NewsTopic[] =>
   Array.from({ length: count }, (_, i) => ({
     id: `${category}-${i}`, category, source: 'Source', title: `${category} ${i + 1}`,
     link: `https://example.com/${category}/${i}`, publishedAt: NOW - firstAgeMs - i * HOUR,
-    summary: null, imageUrl: null, points: null, comments: null,
+    otherSources: [], summary: null, image: null, tags: [], score: 0, important: false,
   }));
 
 export const baseState = (extra: Partial<DashboardState> = {}): DashboardState => ({
   now: NOW, agents: [], activity: [], monitors: null, vps: null,
-  news: { devweb: [], cyber: [] }, feedErrors: [], links: [], ...extra,
+  news: { devweb: [], cyber: [] }, une: [], feedErrors: [], links: [], ...extra,
 });

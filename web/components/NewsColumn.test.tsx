@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, within } from '@testing-library/react';
-import type { AgentSession, DashboardState, FeedItem } from '../../shared/types';
+import type { AgentSession, DashboardState, NewsTopic } from '../../shared/types';
 import { App } from '../App';
 import { FakeEventSource } from '../testing/FakeEventSource';
 import { NewsColumn } from './NewsColumn';
@@ -9,13 +9,13 @@ const NOW = new Date(2026, 11, 17, 14, 32, 0).getTime();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-const item = (n: number, extra: Partial<FeedItem> = {}): FeedItem => ({
+const item = (n: number, extra: Partial<NewsTopic> = {}): NewsTopic => ({
   id: `id-${n}`, category: 'devweb', source: 'Smashing Magazine', title: `Article ${n}`,
   link: `https://example.com/${n}`, publishedAt: NOW - n * HOUR,
-  summary: null, imageUrl: null, points: null, comments: null, ...extra,
+  otherSources: [], summary: null, image: null, tags: [], score: 0, important: false, ...extra,
 });
 
-const items = (count: number, category: FeedItem['category'] = 'devweb') =>
+const items = (count: number, category: NewsTopic['category'] = 'devweb') =>
   Array.from({ length: count }, (_, i) => item(i + 1, { category, id: `${category}-${i}` }));
 
 describe('NewsColumn', () => {
@@ -33,25 +33,23 @@ describe('NewsColumn', () => {
     expect(container.querySelector('[data-category="cyber"]')).not.toBeNull();
   });
 
-  it('shows the source and the age of each item, and no age when the date is unknown', () => {
-    render(<NewsColumn category="devweb" items={[item(2), item(3, { source: 'Korben', publishedAt: null })]}
+  it('shows the source and the age of each item', () => {
+    render(<NewsColumn category="devweb" items={[item(2), item(3, { source: 'Korben' })]}
       errors={[]} limit={8} now={NOW} />);
-    const [dated, undated] = screen.getAllByRole('listitem');
-    expect(within(dated!).getByText('Smashing Magazine')).toBeTruthy();
-    expect(within(dated!).getByText('il y a 2 h')).toBeTruthy();
-    expect(within(undated!).getByText('Korben')).toBeTruthy();
-    expect(undated!.textContent).not.toMatch(/il y a|instant/);
+    const [first, second] = screen.getAllByRole('listitem');
+    expect(within(first!).getByText('Smashing Magazine')).toBeTruthy();
+    expect(within(first!).getByText('il y a 2 h')).toBeTruthy();
+    expect(within(second!).getByText('Korben')).toBeTruthy();
+    expect(within(second!).getByText('il y a 3 h')).toBeTruthy();
   });
 
   it('marks as « nouveau » only items under 6 h old', () => {
     const fresh = item(1, { id: 'fresh', title: 'Frais', publishedAt: NOW - 6 * HOUR + 1 });
     const edge = item(2, { id: 'edge', title: 'Pile 6 h', publishedAt: NOW - 6 * HOUR });
-    const undated = item(3, { id: 'undated', title: 'Sans date', publishedAt: null });
-    render(<NewsColumn category="devweb" items={[fresh, edge, undated]} errors={[]} limit={8} now={NOW} />);
+    render(<NewsColumn category="devweb" items={[fresh, edge]} errors={[]} limit={8} now={NOW} />);
     const row = (title: string) => screen.getByText(title).closest('li')!;
     expect(within(row('Frais')).queryByLabelText('nouveau')).not.toBeNull();
     expect(within(row('Pile 6 h')).queryByLabelText('nouveau')).toBeNull();
-    expect(within(row('Sans date')).queryByLabelText('nouveau')).toBeNull();
   });
 
   it('renders a hostile title as plain text', () => {
@@ -99,7 +97,7 @@ describe('news columns in the dashboard', () => {
 
   const state = (agents: AgentSession[]): DashboardState => ({
     now: NOW, agents, activity: [], monitors: null, vps: null,
-    news: { devweb: items(14, 'devweb'), cyber: items(14, 'cyber') },
+    news: { devweb: items(14, 'devweb'), cyber: items(14, 'cyber') }, une: [],
     feedErrors: [{ source: 'Zataz', category: 'cyber' }],
     links: [],
   });

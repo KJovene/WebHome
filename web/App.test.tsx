@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { DashboardState } from '../shared/types';
-import { App } from './App';
+import { App, applyMessage } from './App';
 import { FakeEventSource } from './testing/FakeEventSource';
 
 const state: DashboardState = {
   now: Date.now(), agents: [], activity: [], monitors: null, vps: null,
-  news: { devweb: [], cyber: [] }, feedErrors: [],
+  news: { devweb: [], cyber: [] }, une: [], feedErrors: [],
   links: [{ title: 'Outils', links: [{ label: 'GitHub', url: 'https://github.com/KJovene' }] }],
 };
 
@@ -217,5 +217,19 @@ describe('App', () => {
       expect(await screen.findByRole('region', { name: 'serveur' })).toBeTruthy();
       expect(window.location.pathname).toBe('/vps');
     });
+  });
+});
+
+describe('applyMessage', () => {
+  it('stores the topics, the une and the feed errors of a news message', () => {
+    const topic = { id: 't1', category: 'cyber' as const, title: 'Faille', link: 'https://e.test/1', source: 'Zataz', otherSources: [],
+      summary: null, image: null, publishedAt: 5, tags: [], score: 8, important: true };
+    const next = applyMessage({ ...state, une: [] }, {
+      type: 'news', news: { devweb: [], cyber: [topic] }, une: ['t1'], feedErrors: [{ source: 'X', category: 'cyber' }],
+    });
+    expect(next.news.cyber).toEqual([topic]);
+    expect(next.une).toEqual(['t1']);
+    expect(next.feedErrors).toEqual([{ source: 'X', category: 'cyber' }]);
+    expect(next.links).toBe(state.links);
   });
 });

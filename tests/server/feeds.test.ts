@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDb, type Db } from '../../server/db.js';
 import { cleanTitle, parseFeed, toSummary } from '../../server/feeds/parse.js';
-import { FeedPoller, NEWS_PER_CATEGORY, headlineKey, type FeedConfig } from '../../server/feeds/poller.js';
+import { FeedPoller, NEWS_PER_CATEGORY, type FeedConfig } from '../../server/feeds/poller.js';
 import { loadFeeds, loadLinks } from '../../server/siteConfig.js';
 
 // refreshAll() ends with article-page image discovery: these tests must never reach the network.
@@ -221,14 +221,15 @@ describe('FeedPoller', () => {
     expect(poller.snapshot(14).feedErrors).toEqual([]);
   });
 
-  it('sorts by date desc with missing dates last, merging sources, limited to perCategory', async () => {
+  it('sorts by date desc (an undated item counts from its fetch time), merging sources, limited to perCategory', async () => {
     const fetchFn = vi.fn(async (url: string | URL | Request) =>
       xmlRes(String(url) === feedA.url ? fx('hostile.xml') : fx('rss.xml')));
-    const poller = new FeedPoller(db, [feedA, feedB], fetchFn as unknown as typeof fetch);
+    const poller = new FeedPoller(db, [feedA, feedB], fetchFn as unknown as typeof fetch, () => Date.UTC(2026, 11, 18));
     await poller.refreshAll();
     const titles = poller.snapshot(14).news.devweb.map((i) => i.title);
-    expect(titles.slice(0, 3)).toEqual([expect.stringContaining('Tom'), 'Premier article', 'Second article']);
-    expect(titles.slice(3).sort()).toEqual(['Bad date', 'No date']);
+    // « No date » and « Bad date » are the same story to the grouping (one significant word, « date »).
+    expect(titles[0]).toMatch(/date$/);
+    expect(titles.slice(1)).toEqual([expect.stringContaining('Tom'), 'Premier article', 'Second article']);
     expect(poller.snapshot(2).news.devweb).toHaveLength(2);
   });
 
@@ -337,6 +338,80 @@ describe('FeedPoller isolation and limits', () => {
     const poller = new FeedPoller(db, [feedA], asFetch(async () => xmlRes('<!doctype html><html><body>Login</body></html>')));
     await poller.refreshAll();
     expect(poller.snapshot(14).feedErrors).toEqual([{ source: 'A', category: 'devweb' }]);
+  });
+});
+
+describe('FeedPoller topics and une', () => {
+  let db: Db;
+  beforeEach(() => { db = openDb(':memory:'); vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  const asFetch = (f: unknown): typeof fetch => f as typeof fetch;
+  const cyber: FeedConfig = { category: 'cyber', source: 'Zataz', url: 'https://z.test/rss' };
+  const T0 = Date.UTC(2026, 11, 17, 12);
+  const MIN = 60_000;
+  const H = 3_600_000;
+  const rssOf = (items: Array<{ title: string; link: string; date: number }>) =>
+    `<rss><channel>${items.map((i) =>
+      `<item><title>${i.title}</title><link>${i.link}</link><pubDate>${new Date(i.date).toUTCString()}</pubDate></item>`).join('')}</channel></rss>`;
+  const alertTitle = 'Faille zero-day activement exploitée dans Zorbo';
+
+  it('serves grouped, tagged and scored topics, with the une ids and an image through the relay', async () => {
+    const xml = rssOf([
+      { title: alertTitle, link: 'https://z.test/zorbo', date: T0 - 2 * H },
+      { title: 'Quokka', link: 'https://z.test/quokka', date: T0 - 3 * H },
+    ]);
+    const poller = new FeedPoller(db, [cyber], asFetch(async () => xmlRes(xml)), () => T0);
+    await poller.refreshAll();
+    db.prepare("UPDATE feed_items SET image_url = 'https://z.test/zorbo.jpg' WHERE link = 'https://z.test/zorbo'").run();
+    const { news, une, feedErrors } = poller.snapshot();
+    const [top, other] = news.cyber;
+    expect(top).toMatchObject({ title: alertTitle, source: 'Zataz', category: 'cyber', publishedAt: T0 - 2 * H, important: true, otherSources: [] });
+    expect(top!.score).toBeGreaterThanOrEqual(6);
+    expect(top!.tags.map((t) => t.label)).toContain('Exploitée');
+    expect(top!.image).toBe(`/api/media/${top!.id}`);
+    expect(other).toMatchObject({ title: 'Quokka', image: null, score: 0, important: false, tags: [] });
+    expect(une).toEqual([top!.id]);
+    expect(news.devweb).toEqual([]);
+    expect(feedErrors).toEqual([]);
+  });
+
+  it('keeps a une topic in its column when 30 newer topics push it past the cut', async () => {
+    const fillers = Array.from({ length: 34 }, (_, i) => ({
+      title: `Zephyr${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}x`,
+      link: `https://z.test/f${i}`, date: T0 - (i + 1) * MIN,
+    }));
+    const xml = rssOf([...fillers, { title: alertTitle, link: 'https://z.test/zorbo', date: T0 - 20 * H }]);
+    const poller = new FeedPoller(db, [cyber], asFetch(async () => xmlRes(xml)), () => T0);
+    await poller.refreshAll();
+    const { news, une } = poller.snapshot(NEWS_PER_CATEGORY);
+    expect(une).toHaveLength(1);
+    // 30 by date + the rescued une topic, still sorted newest first.
+    expect(news.cyber).toHaveLength(31);
+    const rescued = news.cyber.find((t) => t.id === une[0])!;
+    expect(rescued.title).toBe(alertTitle);
+    expect(news.cyber.at(-1)).toBe(rescued);
+    const dates = news.cyber.map((t) => t.publishedAt);
+    expect(dates).toEqual([...dates].sort((a, b) => b - a));
+    // A plain topic past the cut stays out.
+    expect(news.cyber.some((t) => t.title === fillers[33]!.title)).toBe(false);
+  });
+
+  it('is empty without une when nothing is important', async () => {
+    const poller = new FeedPoller(db, [cyber], asFetch(async () => xmlRes(rssOf([{ title: 'Quokka', link: 'https://z.test/q', date: T0 - H }]))), () => T0);
+    await poller.refreshAll();
+    expect(poller.snapshot().une).toEqual([]);
+  });
+
+  it('groups the same story from two feeds of a column into one topic with both outlets', async () => {
+    const a: FeedConfig = { category: 'cyber', source: 'Zataz', url: 'https://z.test/rss' };
+    const b: FeedConfig = { category: 'cyber', source: 'Korben', url: 'https://k.test/rss' };
+    const xml = rssOf([{ title: 'Faille CVE-2026-1111 dans Zorbo', link: 'https://x.test/1', date: T0 - H }]);
+    const xml2 = rssOf([{ title: 'CVE-2026-1111 : Zorbo corrige une faille', link: 'https://y.test/1', date: T0 - 2 * H }]);
+    const poller = new FeedPoller(db, [a, b], asFetch(async (u: string) => xmlRes(u === a.url ? xml : xml2)), () => T0);
+    await poller.refreshAll();
+    const { news } = poller.snapshot();
+    expect(news.cyber).toHaveLength(1);
+    expect(news.cyber[0]!.otherSources).toEqual(['Zataz']);
+    expect(news.cyber[0]!.source).toBe('Korben');
   });
 });
 
@@ -460,32 +535,6 @@ describe('headline cleanup (fix round 1)', () => {
     // Without a <source>, the feed's own name is the source.
     expect(parseFeed(rss([{ title: 'Nouvelle faille - Zataz', link: 'https://z.test/1', date: T0 }]), 'cyber', 'Zataz')[0]!.title)
       .toBe('Nouvelle faille');
-  });
-
-  it('keeps one item per normalized headline in a column (newest wins), before the cap', async () => {
-    const feed: FeedConfig = { category: 'devweb', source: 'Google Actualités', url: 'https://g.test/rss' };
-    const padel = 'Un complexe de 1 600 m² de padel et autres sports de raquette vient d’ouvrir à Vire Normandie';
-    const xml = rss([
-      { title: `${padel} - maville.com`, link: 'https://g.test/padel-1', date: T0 - 1 * H, publisher: 'maville.com' },
-      { title: `${padel} - maville.com`, link: 'https://g.test/padel-2', date: T0 - 2 * H, publisher: 'maville.com' },
-      { title: `UN COMPLEXE de 1 600 m² de padel, et autres sports de raquette vient d’ouvrir à Vire-Normandie - Ouest-France`, link: 'https://g.test/padel-3', date: T0 - 3 * H, publisher: 'Ouest-France' },
-      { title: 'Etihad Replaces HSBC As BWF World Tour’s Title Sponsor - Hawk.Link', link: 'https://g.test/etihad-1', date: T0 - 4 * H, publisher: 'Hawk.Link' },
-      { title: 'Etihad Replaces HSBC As BWF World Tour’s Title Sponsor - Hawk.Link', link: 'https://g.test/etihad-2', date: T0 - 5 * H, publisher: 'Hawk.Link' },
-      { title: 'Vietnam Open joins BWF World Tour from 2027', link: 'https://g.test/vietnam', date: T0 - 6 * H, publisher: 'SGGP' },
-    ]);
-    const poller = new FeedPoller(db, [feed], asFetch(async () => xmlRes(xml)), () => T0);
-    await poller.refreshAll();
-    const col = poller.snapshot(3).news.devweb;
-    expect(col.map((i) => i.link)).toEqual(['https://g.test/padel-1', 'https://g.test/etihad-1', 'https://g.test/vietnam']);
-  });
-
-  it('headline key: drops a known publisher suffix, accents, case and punctuation, nothing else', () => {
-    const sources = new Set(['ouest-france', 'maville.com']);
-    expect(headlineKey('Vire-Normandie : un complexe de padel ouvre - Ouest-France', sources))
-      .toBe(headlineKey('vire normandie, un complexe de padel ouvre | maville.com', sources));
-    expect(headlineKey('Équipe de France — sélection', sources)).toBe('equipe de france selection');
-    // A " - " that is part of the headline is kept, so two different stories stay apart.
-    expect(headlineKey('Rust 1.80 - what is new', sources)).not.toBe(headlineKey('Rust 1.80 - performance', sources));
   });
 
   it('clamps a future publication date to the fetch time and keeps it there on later refreshes', async () => {

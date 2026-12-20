@@ -73,7 +73,7 @@ describe('GET /api/state', () => {
     const s = (await res.json()) as DashboardState;
     expect(s).toMatchObject({
       agents: [], activity: [], monitors: null, vps: null,
-      news: { devweb: [], cyber: [] }, feedErrors: [], links: [],
+      news: { devweb: [], cyber: [] }, une: [], feedErrors: [], links: [],
     });
     expect(typeof s.now).toBe('number');
   });
@@ -83,7 +83,7 @@ describe('GET /api/state', () => {
       config: { ...loadConfig({ NODE_ENV: 'test' }), loginPasswordHash: hash }, db, hub, events: store,
       providers: {
         vps: () => null, monitors: () => [{ name: 'a', up: true }],
-        news: () => ({ news: { devweb: [], cyber: [] }, feedErrors: [{ source: 'X', category: 'cyber' }] }),
+        news: () => ({ news: { devweb: [], cyber: [] }, une: ['t1'], feedErrors: [{ source: 'X', category: 'cyber' }] }),
         links: () => [{ title: 'T', links: [] }],
       },
     });
@@ -94,6 +94,7 @@ describe('GET /api/state', () => {
     const s = (await (await custom.request('/api/state', { headers: { cookie: c } })).json()) as DashboardState;
     expect(s.monitors).toEqual([{ name: 'a', up: true }]);
     expect(s.feedErrors).toEqual([{ source: 'X', category: 'cyber' }]);
+    expect(s.une).toEqual(['t1']);
     expect(s.links).toEqual([{ title: 'T', links: [] }]);
   });
 
@@ -204,6 +205,19 @@ describe('GET /api/stream', () => {
     await reader.cancel();
   });
 
+  it('news messages carry the topics, the une ids and the feed errors', async () => {
+    const topic = { id: 't1', category: 'cyber' as const, title: 'Faille', link: 'https://e.test/1', source: 'Zataz', otherSources: [],
+      summary: null, image: '/api/media/t1', publishedAt: 5, tags: [{ label: 'Exploitée', tone: 'red' as const }], score: 8, important: true };
+    const res = await app.request('/api/stream', { headers: { cookie } });
+    const reader = res.body!.getReader();
+    await readUntil(reader, (t) => t.includes(': connected'));
+    hub.publish({ type: 'news', news: { devweb: [], cyber: [topic] }, une: ['t1'], feedErrors: [{ source: 'X', category: 'cyber' }] });
+    const text = await readUntil(reader, (t) => t.includes('event: news') && t.includes('\n\n', t.indexOf('data:')));
+    const data = JSON.parse(/^data: (.*)$/m.exec(text)![1]!);
+    expect(data).toEqual({ type: 'news', news: { devweb: [], cyber: [topic] }, une: ['t1'], feedErrors: [{ source: 'X', category: 'cyber' }] });
+    await reader.cancel();
+  });
+
   it('vps messages carry only the newest history point; /api/state keeps the whole hour', async () => {
     const history = Array.from({ length: 360 }, (_, i) => ({ ts: 1_000 + i * 10_000, cpu: i % 100, mem: 50 }));
     const vps = { cpuPct: 12, memPct: 50, diskPct: 40, load1: 0.5, uptimeS: 99, history };
@@ -219,7 +233,7 @@ describe('GET /api/stream', () => {
 
     const withVps = createApp({
       config: { ...loadConfig({ NODE_ENV: 'test' }), loginPasswordHash: hash }, db, hub, events: store,
-      providers: { vps: () => vps, monitors: () => null, news: () => ({ news: { devweb: [], cyber: [] }, feedErrors: [] }), links: () => [] },
+      providers: { vps: () => vps, monitors: () => null, news: () => ({ news: { devweb: [], cyber: [] }, une: [], feedErrors: [] }), links: () => [] },
     });
     const s = (await (await withVps.request('/api/state', { headers: { cookie } })).json()) as DashboardState;
     expect(s.vps?.history).toHaveLength(360);

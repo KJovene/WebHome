@@ -60,11 +60,5 @@ describe('navBadges', () => {
       } });
       expect(navBadges(state, NOW).veille).toBe(7);
     });
-
-    it('ignores items without a date', () => {
-      const [first] = newsItems('cyber', 1, MIN);
-      const state = baseState({ news: { devweb: [], cyber: [{ ...first!, publishedAt: null }] } });
-      expect(navBadges(state, NOW).veille).toBe(0);
-    });
   });
 });

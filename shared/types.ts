@@ -46,7 +46,9 @@ export interface DashboardState {
   now: number; agents: AgentSession[]; activity: AgentEvent[];
   monitors: MonitorStatus[] | null;     // null = Kuma unreachable → "état inconnu"
   vps: VpsSnapshot | null;
-  news: Record<NewsCategory, FeedItem[]>; feedErrors: FeedError[];
+  news: Record<NewsCategory, NewsTopic[]>;
+  une: string[];                        // topic ids of « À la une », ordered; each is in its category list
+  feedErrors: FeedError[];
   links: LinkGroup[];
 }
 export type StreamMessage =
@@ -54,4 +56,4 @@ export type StreamMessage =
   | { type: 'agents'; agents: AgentSession[]; event?: AgentEvent }
   | { type: 'vps'; vps: VpsSnapshot }
   | { type: 'monitors'; monitors: MonitorStatus[] | null }
-  | { type: 'news'; news: DashboardState['news']; feedErrors: FeedError[] };
+  | { type: 'news'; news: DashboardState['news']; une: string[]; feedErrors: FeedError[] };

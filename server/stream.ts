@@ -10,7 +10,7 @@ import type { DashboardState, FeedError, LinkGroup, MonitorStatus, StreamMessage
 export interface StateProviders {
   vps(): VpsSnapshot | null;
   monitors(): MonitorStatus[] | null;
-  news(): { news: DashboardState['news']; feedErrors: FeedError[] };
+  news(): { news: DashboardState['news']; une: string[]; feedErrors: FeedError[] };
   links(): LinkGroup[];
 }
 
@@ -18,7 +18,7 @@ export interface StateProviders {
 export const defaultProviders: StateProviders = {
   vps: () => null,
   monitors: () => null,
-  news: () => ({ news: { devweb: [], cyber: [] }, feedErrors: [] }),
+  news: () => ({ news: { devweb: [], cyber: [] }, une: [], feedErrors: [] }),
   links: () => [],
 };
 
@@ -46,12 +46,12 @@ export function createStreamRoutes({ events, hub, providers, requireSession, ses
       .filter((e) => ids.has(e.sessionId))
       .sort((a, b) => b.ts - a.ts || b.id - a.id)
       .slice(0, ACTIVITY_LIMIT);
-    const { news, feedErrors } = providers.news();
+    const { news, une, feedErrors } = providers.news();
     const state: DashboardState = {
       now, agents, activity,
       monitors: providers.monitors(),
       vps: providers.vps(),
-      news, feedErrors,
+      news, une, feedErrors,
       links: providers.links(),
     };
     return c.json(state);

@@ -37,7 +37,7 @@ const SHOWN_CHECK_MS = 5000;
 
 const newestFirst = (a: AgentEvent, b: AgentEvent) => b.ts - a.ts || b.id - a.id;
 
-function applyMessage(s: DashboardState, m: StreamMessage): DashboardState {
+export function applyMessage(s: DashboardState, m: StreamMessage): DashboardState {
   switch (m.type) {
     case 'agents': {
       const e = m.event; // absent on the server's heartbeat
@@ -49,7 +49,7 @@ function applyMessage(s: DashboardState, m: StreamMessage): DashboardState {
     case 'monitors':
       return { ...s, monitors: m.monitors };
     case 'news':
-      return { ...s, news: m.news, feedErrors: m.feedErrors };
+      return { ...s, news: m.news, une: m.une, feedErrors: m.feedErrors };
   }
 }
 

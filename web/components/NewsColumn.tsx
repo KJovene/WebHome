@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import type { FeedItem, NewsCategory } from '../../shared/types';
+import type { NewsCategory, NewsTopic } from '../../shared/types';
 import { NEWS_NEW_MS, relativeFr } from '../lib/time';
 
 /** Column order, overview and veille page alike. */
@@ -20,8 +20,8 @@ function safeHref(link: string): string | null {
   }
 }
 
-function NewsRow({ item, now }: { item: FeedItem; now: number }) {
-  const isNew = item.publishedAt !== null && now - item.publishedAt < NEWS_NEW_MS;
+function NewsRow({ item, now }: { item: NewsTopic; now: number }) {
+  const isNew = now - item.publishedAt < NEWS_NEW_MS;
   const href = safeHref(item.link);
   // Titles are untrusted feed text: rendered as React text only, never as HTML.
   const body = (
@@ -32,11 +32,9 @@ function NewsRow({ item, now }: { item: FeedItem; now: number }) {
       </span>
       <span className="news-meta">
         <span className="news-source">{item.source}</span>
-        {item.publishedAt !== null && (
-          <time className="news-age" dateTime={new Date(item.publishedAt).toISOString()}>
-            {relativeFr(item.publishedAt, now)}
-          </time>
-        )}
+        <time className="news-age" dateTime={new Date(item.publishedAt).toISOString()}>
+          {relativeFr(item.publishedAt, now)}
+        </time>
       </span>
     </>
   );
@@ -52,7 +50,7 @@ function NewsRow({ item, now }: { item: FeedItem; now: number }) {
 interface NewsColumnProps {
   category: NewsCategory;
   /** Newest first, as served. */
-  items: FeedItem[];
+  items: NewsTopic[];
   /** Names of this column's sources whose last refresh failed. */
   errors: string[];
   limit: number;

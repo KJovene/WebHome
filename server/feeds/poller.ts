@@ -1,11 +1,12 @@
 import type { Db } from '../db.js';
-import type { FeedError, FeedItem, NewsCategory } from '../../shared/types.js';
+import type { FeedError, NewsCategory, NewsTopic } from '../../shared/types.js';
+import { buildTopics, pickUne, type StoredItem } from './importance.js';
 import { parseFeed } from './parse.js';
 import { extractOgImage } from '../media/ogImage.js';
 import { SafeFetchError, safeFetch, type SafeFetch } from '../media/safeFetch.js';
 
 export interface FeedConfig { category: NewsCategory; source: string; url: string }
-type News = Record<NewsCategory, FeedItem[]>;
+type News = Record<NewsCategory, NewsTopic[]>;
 
 const TIMEOUT_MS = 10_000;
 const MAX_BODY = 5_000_000;
@@ -20,8 +21,8 @@ const CATEGORIES: NewsCategory[] = ['devweb', 'cyber'];
 export const NEWS_PER_CATEGORY = 30;
 
 interface MetaRow { etag: string | null; last_modified: string | null }
-interface ItemRow { id: string; category: NewsCategory; source: string; title: string; link: string; published_at: number | null;
-  summary: string | null; image_url: string | null; points: number | null; comments: number | null }
+interface ItemRow { feed_url: string; id: string; category: NewsCategory; source: string; title: string; link: string;
+  published_at: number | null; fetched_at: number; summary: string | null; image_url: string | null; points: number | null }
 
 /** Reads at most MAX_BODY bytes; rejects early on Content-Length and cancels the stream once over the cap. */
 async function readCapped(res: Response): Promise<string> {
@@ -45,21 +46,6 @@ async function readCapped(res: Response): Promise<string> {
     chunks.push(value);
   }
   return new TextDecoder().decode(Buffer.concat(chunks));
-}
-
-const SUFFIX_SEPARATORS = [' - ', ' | ', ' – ', ' — '];
-
-/**
- * Compares headlines across outlets: without a trailing " - Publisher" (when it names a source seen
- * in the column), accents, case, punctuation and extra spaces.
- */
-export function headlineKey(title: string, sources: ReadonlySet<string>): string {
-  let t = title;
-  for (const sep of SUFFIX_SEPARATORS) {
-    const at = t.lastIndexOf(sep);
-    if (at > 0 && sources.has(t.slice(at + sep.length).trim().toLowerCase())) { t = t.slice(0, at); break; }
-  }
-  return t.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
 export class FeedPoller {
@@ -209,29 +195,39 @@ export class FeedPoller {
     this.db.prepare('INSERT INTO feed_meta (url, last_error) VALUES (?, ?) ON CONFLICT(url) DO UPDATE SET last_error = excluded.last_error').run(url, msg.slice(0, 500));
   }
 
-  snapshot(perCategory: number): { news: News; feedErrors: FeedError[] } {
+  /**
+   * Topics per category (grouped, tagged, scored, newest first) and the une ids. The une is picked on
+   * every stored topic, then each column is cut to `perCategory`; a une topic the cut dropped is put
+   * back, so every id of `une` is always in its category list.
+   */
+  snapshot(perCategory = NEWS_PER_CATEGORY): { news: News; une: string[]; feedErrors: FeedError[] } {
+    const rows = this.db.prepare(
+      `SELECT feed_url, id, category, source, title, link, published_at, fetched_at, summary, image_url, points FROM feed_items
+       WHERE feed_url IN (SELECT value FROM json_each(?))
+       ORDER BY published_at IS NULL, published_at DESC, fetched_at DESC, feed_url, id`,
+    ).all(this.configured) as ItemRow[];
+    // One id is one link: a link listed by two feeds of a column is a single item (topic ids stay unique).
+    const seen = new Set<string>();
+    const items: StoredItem[] = [];
+    for (const r of rows) {
+      const key = `${r.category}\n${r.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ id: r.id, feedUrl: r.feed_url, category: r.category, source: r.source, title: r.title, link: r.link,
+        summary: r.summary, imageUrl: r.image_url, points: r.points, publishedAt: r.published_at, fetchedAt: r.fetched_at });
+    }
+    const topics = buildTopics(items, this.now());
+    const une = pickUne(topics);
+    const keep = new Set(une);
     const news: News = { devweb: [], cyber: [] };
-    const select = this.db.prepare(
-      `SELECT id, category, source, title, link, published_at, summary, image_url, points, comments FROM feed_items
-       WHERE category = ? AND feed_url IN (SELECT value FROM json_each(?))
-       ORDER BY published_at IS NULL, published_at DESC, fetched_at DESC, id`,
-    );
     for (const cat of CATEGORIES) {
-      const rows = select.all(cat, this.configured) as ItemRow[];
-      const sources = new Set(rows.map((r) => r.source.trim().toLowerCase()));
-      // The same story can come from several feeds or outlets of a category: keep the first (newest)
-      // occurrence of each link and of each headline. Done before the cap so columns still fill up.
-      const seenLinks = new Set<string>();
-      const seenHeadlines = new Set<string>();
-      for (const r of rows) {
-        const key = headlineKey(r.title, sources) || r.link;
-        if (seenLinks.has(r.link) || seenHeadlines.has(key)) continue;
-        seenLinks.add(r.link);
-        seenHeadlines.add(key);
-        news[cat].push({ id: r.id, category: r.category, source: r.source, title: r.title, link: r.link, publishedAt: r.published_at,
-          summary: r.summary, imageUrl: r.image_url, points: r.points, comments: r.comments });
-        if (news[cat].length >= perCategory) break;
-      }
+      const all = topics[cat];
+      const cut = all.slice(0, perCategory);
+      const inCut = new Set(cut.map((t) => t.id));
+      const rescued = all.slice(perCategory).filter((t) => keep.has(t.id) && !inCut.has(t.id));
+      news[cat] = rescued.length > 0
+        ? [...cut, ...rescued].sort((a, b) => b.publishedAt - a.publishedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        : cut;
     }
     const errored = new Set(
       (this.db.prepare('SELECT url FROM feed_meta WHERE last_error IS NOT NULL').all() as { url: string }[]).map((r) => r.url),
@@ -243,6 +239,6 @@ export class FeedPoller {
       if (feedErrors.some((e) => e.source === f.source && e.category === f.category)) continue;
       feedErrors.push({ source: f.source, category: f.category });
     }
-    return { news, feedErrors };
+    return { news, une, feedErrors };
   }
 }
