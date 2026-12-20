@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,magenta \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:server": "NODE_ENV=development DATA_DIR=./data tsx watch server/index.ts",
+    "dev:server": "NODE_ENV=development DATA_DIR=./data PORT=${PORT:-3001} tsx watch --env-file-if-exists=.env server/index.ts",
     "dev:web": "vite",
     "build": "npm run build:web && npm run build:server",
     "build:web": "vite build",

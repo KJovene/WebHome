@@ -1,8 +1,8 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-// Same PORT as the API server (`PORT=3001 npm run dev` moves both).
-const apiPort = process.env.PORT ?? '3000';
+// Same PORT as the dev API server (default 3001; port 3000 is often taken locally). `PORT=3002 npm run dev` moves both.
+const apiPort = process.env.PORT ?? '3001';
 
 export default defineConfig({
   root: 'web',

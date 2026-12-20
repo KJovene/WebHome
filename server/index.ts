@@ -92,6 +92,14 @@ const jobs = [every(HOUR_MS, 'purge', purge), every(VPS_INTERVAL_MS, 'vps', samp
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`WebHome listening on :${info.port}`);
 });
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Port ${config.port} déjà utilisé par un autre programme : choisis-en un autre, ex. PORT=3002 npm run dev`);
+  } else {
+    console.error('[server]', err);
+  }
+  process.exit(1);
+});
 
 let shuttingDown = false;
 function shutdown(signal: string): void {
