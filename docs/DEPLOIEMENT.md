@@ -189,6 +189,14 @@ chown 1000:1000 webhome.db      # 1000 = utilisateur `node` de l'image
 
 puis redémarre l'application. Sans le `chown`, SQLite ouvre la base en lecture seule.
 
+## Cache d'images et accès réseau sortant
+
+Les images des articles de la veille sont relayées par le serveur et gardées dans `/app/data/media` :
+un cache de **300 Mo au plus**, purgé automatiquement (fichiers de plus de 7 jours, puis les plus
+anciens au-delà du plafond). Il se reconstruit tout seul : **inutile de le sauvegarder**. Le conteneur
+doit pouvoir **sortir en HTTP/HTTPS (ports 80 et 443)**, pour lire les flux et télécharger les images ;
+sans cela la veille reste vide, ou sans vignettes.
+
 ## Mettre à jour et revenir en arrière
 
 Un `push` sur `main` redéploie (webhook). Coolify démarre le nouveau conteneur avant d'arrêter l'ancien,

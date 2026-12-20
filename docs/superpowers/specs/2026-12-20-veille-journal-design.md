@@ -111,6 +111,8 @@ réels (fixtures).
   sortie (`release(d)?`, `sortie`, `launch(es|ed)?`, `lance`, `now stable`, `version stable`,
   `est disponible`, `is available`) **ou** un nom de techno connu suivi d'un numéro de version
   (`Chrome 143`, `Node.js 26`, `TypeScript 7.1`…) — `stable` et `disponible` seuls ne comptent pas.
+  Les mots de sortie ne comptent que dans le **titre** (un résumé « lance un nouveau MacBook » n'est pas
+  une sortie) ; « techno connue + version » reste cherché dans le titre et le résumé.
 - **Regroupement** : uniquement **dans une même catégorie**. Il **remplace** le dédoublonnage
   actuel (lien + titre normalisé) : les doublons d'une même source fusionnent aussi, mais seules
   les **sources distinctes** comptent pour « N sources ». « CERT-FR alertes » et « CERT-FR avis »

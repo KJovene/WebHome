@@ -244,6 +244,16 @@ describe('buildTopics', () => {
     expect(t.devweb).toHaveLength(1);
   });
 
+  it('gives one link listed in both columns two topics with two distinct ids; the image keeps the raw item id', () => {
+    const shared = 'https://example.com/shared-article';
+    const a = item({ title: 'Une faille dans Zorbo', category: 'cyber', link: shared, imageUrl: 'https://img.example/z.jpg' });
+    const b = { ...item({ title: 'Une faille dans Zorbo', category: 'devweb', link: shared, imageUrl: 'https://img.example/z.jpg' }), id: a.id };
+    const t = buildTopics([a, b], NOW);
+    expect(t.cyber[0]!.id).toBe(`cyber:${a.id}`);
+    expect(t.devweb[0]!.id).toBe(`devweb:${a.id}`);
+    expect(t.cyber[0]!.image).toMatch(new RegExp(`^/api/media/${a.id}\\?v=[0-9a-f]{8}$`));
+  });
+
   it('takes image and summary from the first member that has one, oldest first', () => {
     const a = item({ title: 'Fortinet FortiOS CVE-2026-24858', source: 'BleepingComputer', publishedAt: NOW - 5 * HOUR });
     const b = item({ title: 'FortiOS CVE-2026-24858 exploited', source: 'Zataz', publishedAt: NOW - 4 * HOUR, summary: 'Résumé B',
