@@ -329,3 +329,81 @@ describe('pickUne', () => {
     expect(pickUne(topics)).toEqual([byTitle('Microsoft'), byTitle('Why we left'), byTitle('Critical RCE')]);
   });
 });
+
+describe('fix round 1', () => {
+  it('groups by title CVEs only: a roundup listing two CVEs never bridges two stories', () => {
+    const a = item({ title: 'Ivanti EPMM flaw CVE-2026-1111 under attack', source: 'BleepingComputer', publishedAt: NOW - 5 * HOUR });
+    // Same words as both stories, and both CVEs in its summary: the old code merged all three.
+    const roundup = item({ title: 'Ivanti EPMM flaw under attack', feedUrl: CERT_AVIS_URL, source: 'CERT-FR avis',
+      summary: 'Correctifs pour CVE-2026-1111 and CVE-2026-2222.', publishedAt: NOW - 4 * HOUR });
+    const b = item({ title: 'Ivanti EPMM flaw CVE-2026-2222 under attack', source: 'The Hacker News', publishedAt: NOW - 3 * HOUR });
+    const topics = buildTopics([a, roundup, b], NOW).cyber;
+    // A and B each represent their own topic (the roundup joins the first one it matches).
+    expect(topics.map((t) => t.id)).toEqual([b.id, a.id]);
+    expect(topics[1]!.otherSources).toEqual(['CERT-FR']);
+    // the summary CVE still tags the roundup
+    expect(labels(roundup)).toEqual(['CVE-2026-1111', 'Avis CERT-FR']);
+  });
+
+  it('a title listing two CVEs joins a group on one of them, then a group on the other no longer fits', () => {
+    const a = item({ title: 'Exchange CVE-2026-1111 patched', source: 'BleepingComputer', publishedAt: NOW - 5 * HOUR });
+    const roundup = item({ title: 'Patch Tuesday: CVE-2026-1111 and CVE-2026-2222', source: 'Zataz', publishedAt: NOW - 4 * HOUR });
+    const b = item({ title: 'SharePoint CVE-2026-2222 exploited', source: 'The Hacker News', publishedAt: NOW - 3 * HOUR });
+    const topics = buildTopics([a, roundup, b], NOW).cyber;
+    expect(topics.map((t) => t.id)).toEqual([b.id, a.id]);
+    expect(topics[1]!.otherSources).toEqual(['Zataz']);
+    expect(topics[0]!.otherSources).toEqual([]);
+  });
+
+  it('still groups a single-CVE story across two outlets', () => {
+    const a = item({ title: 'Citrix NetScaler CVE-2026-5050 exploited', source: 'BleepingComputer', publishedAt: NOW - 3 * HOUR });
+    const b = item({ title: 'NetScaler bug CVE‑2026‑5050 hit by attackers', source: 'Zataz', publishedAt: NOW - 2 * HOUR,
+      summary: 'Voir aussi CVE-2026-9999.' });
+    const t = only(buildTopics([a, b], NOW), 'cyber');
+    expect(t.otherSources).toEqual(['Zataz']);
+    expect(t.tags.map((x) => x.label)).toContain('2 sources');
+  });
+
+  it('does not take the Zero Day Initiative for a zero-day', () => {
+    expect(labels(item({ title: 'Zero Day Initiative discloses bugs in Foxit' }))).toEqual([]);
+    expect(labels(item({ title: 'Trend Micro Zero-Day Initiative report' }))).toEqual([]);
+    expect(labels(item({ title: 'Two zero days patched in iOS' }))).toEqual(['Exploitée']);
+    expect(labels(item({ title: 'Apple fixes zeroday in WebKit' }))).toEqual(['Exploitée']);
+    expect(labels(item({ title: 'Google confirms 0days in Android' }))).toEqual(['Exploitée']);
+  });
+
+  it('tags active exploitation as Exploitée', () => {
+    expect(labels(item({ title: 'CISA warns of active exploitation of Craft CMS bug' }))).toEqual(['Exploitée']);
+    expect(labels(item({ title: 'Veeam flaw under actively exploitation' }))).toEqual(['Exploitée']);
+    expect(labels(item({ title: 'Faille Cisco : exploitation active confirmée' }))).toEqual(['Exploitée']);
+  });
+
+  it('does not count a memory leak as a data leak', () => {
+    expect(labels(item({ title: 'Memory leak in OpenSSL TLS handshake' }))).toEqual([]);
+    expect(labels(item({ title: 'Fixing memory leaks in Node services' }))).toEqual([]);
+    expect(labels(item({ title: 'Une fuite mémoire dans le noyau Linux' }))).toEqual([]);
+    expect(labels(item({ title: 'Customer database leaked by insider' }))).toEqual(['Fuite de données']);
+  });
+
+  it.each([
+    ['Apache flaw has CVSS 3.1 base score of 9.8', true],
+    ['Apache flaw scores CVSS v3.1 9.8', true],
+    ['Faille Apache, score CVSS de 9,8', true],
+    ['CVSS 9.0 bug in Struts', true],
+    ['Apache flaw has CVSS 3.1 base score of 8.8', false],
+    ['CVSS v4 score 7.5 for a Jenkins bug', false],
+  ])('CVSS: « %s » → Critique %s', (title, critical) => {
+    expect(labels(item({ title }))).toEqual(critical ? ['Critique'] : []);
+  });
+
+  it('reads Unicode hyphens in CVE ids', () => {
+    expect(labels(item({ title: 'Patch for CVE‑2026‑1234 is out' }))).toEqual(['CVE-2026-1234']);
+    expect(labels(item({ title: 'Patch for CVE—2026—1234 is out' }))).toEqual(['CVE-2026-1234']);
+    expect(labels(item({ title: 'Patch for CVE−2026−1234 is out' }))).toEqual(['CVE-2026-1234']);
+  });
+
+  it('orders the une by id when score and date are equal', () => {
+    expect(pickUne({ cyber: [topic('c', 'cyber', 8), topic('b', 'cyber', 8)], devweb: [topic('a', 'devweb', 8)] }))
+      .toEqual(['a', 'b', 'c']);
+  });
+});

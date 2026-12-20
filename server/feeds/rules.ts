@@ -46,20 +46,23 @@ export const CERT_FR = {
 };
 
 export const EXPLOITED_TERMS = [
-  'zero[- ]?days?', '0[- ]?days?',
+  // not the « Zero Day Initiative » (a bug bounty programme)
+  'zero[- ]?days?(?! initiative)', '0-?days?',
   'activement exploitees?', 'actively exploited', 'exploited in the wild', 'exploitees?',
+  'active(?:ly)? exploitation', 'exploitation active',
 ];
 
 export const CRITICAL_TERMS = [
   'critical', 'critiques?', 'rce', 'remote code execution', 'execution de code a distance',
-  // CVSS 9 / 9.8 / 10 / 10.0, « CVSS: 9.8 », « CVSS v3.1 score of 9.8 », « score CVSS de 9,8 »
-  'cvss(?: ?v[234](?:\\.\\d)?)?(?: (?:base )?score)?(?: of| de)?:? ?(?:9(?:[.,]\\d)?|10(?:[.,]0)?)',
+  // CVSS 9 / 9.8 / 10 / 10.0 (≥ 9.0), « CVSS: 9.8 », « CVSS v3.1 9.8 », « CVSS 3.1 base score of 9.8 », « score CVSS de 9,8 »
+  'cvss(?: ?v?[234](?:\\.\\d)?)?(?: (?:base )?score)?(?: of| de)?:? ?(?:9(?:[.,]\\d)?|10(?:[.,]0)?)',
 ];
 
 export const RANSOMWARE_TERMS = ['ransomwares?', 'rancongiciels?'];
 
 /** Each one alone gives « Fuite de données ». */
-export const LEAK_TERMS = ['data breach(?:es)?', 'fuites? de donnees', 'leak(?:s|ed)?', 'fuites?'];
+// A « memory leak » / « fuite mémoire » is a bug, not a data leak.
+export const LEAK_TERMS = ['data breach(?:es)?', 'fuites? de donnees', '(?<!memory )leak(?:s|ed)?', 'fuites?(?! (?:de )?memoire)'];
 /** `breach` counts only with one of the context words somewhere in title + summary. */
 export const BREACH_TERMS = ['breach(?:es)?'];
 export const BREACH_CONTEXT_TERMS = ['data', 'donnees', 'records?', 'customers?', 'clients?', 'users?'];

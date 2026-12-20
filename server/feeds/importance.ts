@@ -35,9 +35,12 @@ const CVE_ID = new RegExp(`${START}cve-(\\d{4})-(\\d{4,})${END}`, 'gu');
 const NUMBER = new RegExp(`${START}v?(\\d+(?:[.,]\\d+)*)${END}`, 'gu');
 const WORD_SPLIT = /[^\p{L}\p{N}]+/u;
 
-/** Lowercase, accents stripped, whitespace collapsed: the form every rule is written for. */
+// Unicode hyphens, dashes and minus signs (« CVE‑2026‑1234 » with U+2011) read as '-'.
+const DASHES = /[\u2010-\u2015\u2212\ufe63\uff0d]/g;
+
+/** Lowercase, accents stripped, dashes unified, whitespace collapsed: the form every rule is written for. */
 function normalize(s: string): string {
-  return s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return s.normalize('NFD').replace(/\p{M}/gu, '').replace(DASHES, '-').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 const itemText = (i: StoredItem): string => normalize(i.summary ? `${i.title} ${i.summary}` : i.title);
@@ -99,7 +102,7 @@ interface Features {
   item: StoredItem;
   time: number;            // publishedAt ?? fetchedAt
   outlet: string;
-  cves: Set<string>;       // from title + summary
+  cves: Set<string>;       // CVE ids of the title only (summary ones tag, never group)
   words: Set<string>;      // significant title words
   numbers: Set<string>;    // numbers in the title (CVE ids excepted)
   entries: TagEntry[];
@@ -108,10 +111,11 @@ interface Features {
 function features(item: StoredItem): Features {
   const text = itemText(item);
   const cves = cveIds(text);
-  const title = normalize(item.title).replace(CVE_ID, ' ');
+  const normTitle = normalize(item.title);
+  const title = normTitle.replace(CVE_ID, ' ');
   const words = new Set(title.split(WORD_SPLIT).filter((w) => w.length >= MIN_WORD_LENGTH && !STOP_WORDS.has(w)));
   const numbers = new Set([...title.matchAll(NUMBER)].map((m) => m[1]!.replace(',', '.')));
-  return { item, time: item.publishedAt ?? item.fetchedAt, outlet: outletKey(item), cves: new Set(cves), words, numbers,
+  return { item, time: item.publishedAt ?? item.fetchedAt, outlet: outletKey(item), cves: new Set(cveIds(normTitle)), words, numbers,
     entries: tagEntries(item, text, cves) };
 }
 
@@ -134,8 +138,8 @@ function sameStoryF(a: Features, b: Features): boolean {
 }
 
 /**
- * Same story: same category, and a shared CVE id or Jaccard ≥ 0.5 on significant title words —
- * never when both carry CVE ids with none in common (nor, likewise, title numbers with none in common).
+ * Same story: same category, and a shared title CVE id or Jaccard ≥ 0.5 on significant title words —
+ * never when both titles carry CVE ids with none in common (nor, likewise, numbers with none in common).
  */
 export function sameStory(a: StoredItem, b: StoredItem): boolean {
   return sameStoryF(features(a), features(b));
@@ -150,12 +154,15 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 const byTimeThenId = (a: Features, b: Features): number => a.time - b.time || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0);
 
 /**
- * Single-link clustering by sameStory, items oldest first. Two clusters never join when both carry CVE
- * ids and share none, so a CVE-less item similar to two different CVE stories cannot chain them.
+ * Single-link clustering by sameStory, items oldest first. Constraint on the title CVEs: in a group,
+ * the members whose title carries CVE ids must all share at least one. So a CVE-less item similar to
+ * two CVE stories cannot chain them, and neither can a roundup whose title lists both CVEs: it may join
+ * a group whose CVE it lists, but then a group on another CVE no longer fits.
  */
 function cluster(feats: Features[]): Features[][] {
   const parent = feats.map((_, i) => i);
-  const cves = feats.map((f) => new Set(f.cves));
+  // Per root: CVE ids common to every member with title CVEs; null while no member has any.
+  const common: (Set<string> | null)[] = feats.map((f) => (f.cves.size > 0 ? new Set(f.cves) : null));
   const find = (i: number): number => {
     while (parent[i] !== i) {
       parent[i] = parent[parent[i]!]!;
@@ -168,11 +175,15 @@ function cluster(feats: Features[]): Features[][] {
       const ri = find(i);
       const rj = find(j);
       if (ri === rj || !sameStoryF(feats[i]!, feats[j]!)) continue;
-      const ci = cves[ri]!;
-      const cj = cves[rj]!;
-      if (ci.size > 0 && cj.size > 0 && !intersects(ci, cj)) continue;
+      const ci = common[ri] ?? null;
+      const cj = common[rj] ?? null;
+      let merged = ci ?? cj;
+      if (ci && cj) {
+        merged = new Set([...ci].filter((c) => cj.has(c)));
+        if (merged.size === 0) continue;
+      }
       parent[rj] = ri;
-      for (const c of cj) ci.add(c);
+      common[ri] = merged;
     }
   }
   // feats is sorted oldest first, so each group lists its members oldest first.
@@ -237,7 +248,8 @@ export function buildTopics(items: StoredItem[], now: number): Record<NewsCatego
   return out;
 }
 
-const byScoreThenDate = (a: NewsTopic, b: NewsTopic): number => b.score - a.score || b.publishedAt - a.publishedAt;
+const byScoreThenDate = (a: NewsTopic, b: NewsTopic): number =>
+  b.score - a.score || b.publishedAt - a.publishedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
  * « À la une »: topics scoring ≥ 6, at most 5, at least one per category that has a candidate; fewer
