@@ -24,6 +24,25 @@ describe('NewsThumb', () => {
     expect(container.firstElementChild!.classList.contains('thumb-row')).toBe(true);
   });
 
+  it('always has the initials as the background layer, with the image on top, hidden until it has loaded', () => {
+    const { container } = render(<NewsThumb topic={topic()} size="row" />);
+    const box = container.firstElementChild!;
+    expect(box.classList.contains('thumb-fallback')).toBe(true);
+    expect(box.textContent).toBe('BC');
+    expect(box.hasAttribute('data-loaded')).toBe(false);
+    fireEvent.load(box.querySelector('img')!);
+    expect(box.hasAttribute('data-loaded')).toBe(true);
+    expect(box.querySelector('img')).not.toBeNull();
+  });
+
+  it('only trusts the same-origin relay for an image', () => {
+    for (const image of ['https://evil/x.png', '//evil/x.png', 'data:image/png;base64,AAAA', '/api/other/x']) {
+      const { container } = render(<NewsThumb topic={topic({ image })} size="row" />);
+      expect(container.querySelector('img')).toBeNull();
+      expect(container.querySelector('.thumb-fallback')!.textContent).toBe('BC');
+    }
+  });
+
   it('draws the source initials on the category colour when there is no image', () => {
     const { container } = render(<NewsThumb topic={topic({ image: null })} size="card" />);
     expect(container.querySelector('img')).toBeNull();

@@ -6,7 +6,7 @@ export function NewsTags({ tags, max }: { tags: NewsTag[]; max?: number }) {
   if (shown.length === 0) return null;
   return (
     <span className="tags">
-      {shown.map((t) => <span key={t.label} className={`tag tag-${t.tone}`}>{t.label}</span>)}
+      {shown.map((t, i) => <span key={`${t.label}-${i}`} className={`tag tag-${t.tone}`}>{t.label}</span>)}
     </span>
   );
 }

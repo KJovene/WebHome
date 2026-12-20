@@ -24,7 +24,15 @@ describe('UneCard', () => {
     expect(a.getAttribute('rel')).toBe('noopener noreferrer');
     expect(card.querySelector('.une-summary')!.textContent).toBe('Chapeau.');
     expect(card.querySelector('.topic-meta')!.textContent).toContain('CERT-FR');
-    expect(card.querySelector('.topic-others')!.textContent).toBe('(+1)');
+    expect(card.querySelector('.topic-others')).toBeNull();
+    expect(card.querySelector('.topic-also')!.textContent).toBe('aussi : BleepingComputer');
+  });
+
+  it('lists at most 3 other sources, then the count; no line without any', () => {
+    const many = render(<UneCard topic={topic({ otherSources: ['A', 'B', 'C', 'D', 'E'] })} now={NOW} lead={false} />);
+    expect(many.container.querySelector('.topic-also')!.textContent).toBe('aussi : A, B, C +2');
+    const none = render(<UneCard topic={topic({ otherSources: [] })} now={NOW} lead={false} />);
+    expect(none.container.querySelector('.topic-also')).toBeNull();
   });
 
   it('marks the lead card', () => {

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { NewsTopic } from '../../shared/types';
 import { NEWS_NEW_MS, relativeFr } from '../lib/time';
 import { NewsTags } from './NewsTags';
@@ -25,13 +26,29 @@ export function TopicTitle({ topic, className, hint }: { topic: NewsTopic; class
     : <span className={className} title={title}>{topic.title}</span>;
 }
 
-/** « BleepingComputer (+2) · il y a 2 h » — the other outlets of a grouped story as a tooltip. */
-export function TopicMeta({ topic, now }: { topic: NewsTopic; now: number }) {
-  const others = topic.otherSources;
+/** The other outlets of a grouped story as text: « aussi : A, B, C +2 » (max 3 names, then the count). */
+export function alsoLabel(others: string[]): string {
+  const names = others.slice(0, 3).join(', ');
+  return others.length > 3 ? `aussi : ${names} +${others.length - 3}` : `aussi : ${names}`;
+}
+
+/**
+ * « BleepingComputer (+2) · il y a 2 h ». The « (+2) » has the other outlets as a tooltip and, for
+ * screen readers, as a visually hidden description; `others="line"` leaves them to a line of text
+ * (une cards) instead.
+ */
+export function TopicMeta({ topic, now, others = 'count' }: { topic: NewsTopic; now: number; others?: 'count' | 'line' }) {
+  const names = topic.otherSources;
+  const id = useId();
   return (
     <span className="topic-meta">
       <span className="topic-source">{topic.source}</span>
-      {others.length > 0 && <span className="topic-others" title={others.join(', ')}>(+{others.length})</span>}
+      {others === 'count' && names.length > 0 && (
+        <>
+          <span className="topic-others" title={names.join(', ')} aria-describedby={id}>(+{names.length})</span>
+          <span className="visually-hidden" id={id}>aussi : {names.join(', ')}</span>
+        </>
+      )}
       <time className="topic-age" dateTime={new Date(topic.publishedAt).toISOString()}>
         {relativeFr(topic.publishedAt, now)}
       </time>

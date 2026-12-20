@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { NewsCategory, NewsTopic } from '../../shared/types';
 import { dayBucket, type DayBucket } from '../lib/days';
 import { TopicRow } from './TopicRow';
@@ -73,7 +73,7 @@ export function NewsColumn({ category, topics, errors, layout, limit, now }: New
   const titleId = useId();
   const errorText = `Sources en erreur : ${errors.join(', ')}`;
 
-  let body;
+  let body: ReactNode;
   if (topics.length === 0) {
     body = <p className="news-empty">Aucun article pour le moment.</p>;
   } else if (layout === 'overview') {

@@ -15,31 +15,41 @@ function initials(source: string): string {
   return words.slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
 }
 
+/** Only the same-origin relay is ever an image source (CSP img-src 'self'); anything else is the fallback. */
+const RELAY_PREFIX = '/api/media/';
+
 /**
- * The topic's image (same-origin relay, CSP img-src 'self') in a box of fixed ratio, so nothing moves
- * when it arrives. Without an image, or when it fails, the source initials on the category colour.
+ * A box of fixed ratio, so nothing moves when the image arrives. The source initials on the category
+ * colour are always its background; the relayed image sits on top, transparent until it has loaded.
+ * When the image fails (or there is none) only the initials remain.
  */
 export function NewsThumb({ topic, size }: { topic: NewsTopic; size: ThumbSize }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const src = topic.image;
-  if (!src || src === failedSrc) {
-    return (
-      <span className={`thumb thumb-${size} thumb-fallback`} data-category={topic.category} aria-hidden="true">
-        {initials(topic.source)}
-      </span>
-    );
-  }
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const src = topic.image && topic.image.startsWith(RELAY_PREFIX) ? topic.image : null;
+  const showImage = src !== null && src !== failedSrc;
   return (
-    <span className={`thumb thumb-${size}`}>
-      <img
-        src={src}
-        {...IMG_SIZE[size]}
-        loading="lazy"
-        decoding="async"
-        alt=""
-        referrerPolicy="no-referrer"
-        onError={() => setFailedSrc(src)}
-      />
+    <span
+      className={`thumb thumb-${size} thumb-fallback`}
+      data-category={topic.category}
+      data-loaded={showImage && src === loadedSrc ? '' : undefined}
+      aria-hidden="true"
+    >
+      {initials(topic.source)}
+      {showImage && (
+        <img
+          key={src}
+          ref={(el) => { if (el?.complete && el.naturalWidth > 0) setLoadedSrc(src); }}
+          src={src}
+          {...IMG_SIZE[size]}
+          loading="lazy"
+          decoding="async"
+          alt=""
+          referrerPolicy="no-referrer"
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setFailedSrc(src)}
+        />
+      )}
     </span>
   );
 }

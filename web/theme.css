@@ -521,6 +521,23 @@ input { font: inherit; color: inherit; }
 .topic-source { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Above the stretched link, so its tooltip (the other outlets) can be hovered. */
 .topic-others { position: relative; z-index: 1; color: var(--text-dim); cursor: help; }
+.topic-also {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-dim);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .topic-age { flex: none; }
 .topic-age::before { content: '·'; margin: 0 3px 0 1px; color: var(--faint); }
 
@@ -591,11 +608,17 @@ input { font: inherit; color: inherit; }
   background: var(--panel-raised);
 }
 .thumb img {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.2s ease;
 }
+/* The initials stay underneath; the image shows once it has loaded (the reduced-motion rule below drops the fade). */
+.thumb[data-loaded] img { opacity: 1; }
 .thumb-row { flex: none; width: 72px; height: 54px; }
 .thumb-card { width: 100%; aspect-ratio: 16 / 9; }
 

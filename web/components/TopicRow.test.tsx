@@ -24,7 +24,10 @@ describe('TopicRow', () => {
     expect(li.querySelector('.topic-summary')!.textContent).toBe('Un chapeau en texte brut.');
     expect(li.querySelector('.topic-meta')!.textContent).toContain('BleepingComputer');
     expect(li.querySelector('.topic-others')!.textContent).toBe('(+2)');
-    expect(li.querySelector('.topic-others')!.getAttribute('title')).toBe('The Hacker News, Zataz');
+    const others = li.querySelector('.topic-others')!;
+    expect(others.getAttribute('title')).toBe('The Hacker News, Zataz');
+    // The names are also text, for screen readers.
+    expect(li.querySelector(`#${CSS.escape(others.getAttribute('aria-describedby')!)}`)!.textContent).toBe('aussi : The Hacker News, Zataz');
     expect(li.querySelector('time')!.textContent).toBe('il y a 2 h');
     expect(li.querySelector('.tag-red')!.textContent).toBe('Critique');
   });
