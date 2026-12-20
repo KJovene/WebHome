@@ -16,7 +16,12 @@ type Meta =
   | { ok: true; imageUrl: string; contentType: string; savedAt: number }
   | { ok: false; imageUrl: string; failedAt: number };
 
-const ALLOWED = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
+// image/jpg and image/pjpeg are what some servers call a JPEG; the signature must still say JPEG, and it is served as image/jpeg.
+const ALLOWED = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
+/** Smaller than this (either side) is a tracking pixel or a spacer, not an article image: the initials fallback does better. */
+const MIN_SIDE = 32;
+/** JPEG segments read while looking for the frame header (SOFn); bounds the scan. */
+const MAX_JPEG_SEGMENTS = 64;
 
 const startsWith = (b: Buffer, bytes: number[], at = 0) => b.length >= at + bytes.length && bytes.every((x, i) => b[at + i] === x);
 const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
@@ -28,6 +33,39 @@ function sniff(b: Buffer): string | null {
   if (startsWith(b, ascii('GIF8'))) return 'image/gif';
   if (startsWith(b, ascii('RIFF')) && startsWith(b, ascii('WEBP'), 8)) return 'image/webp';
   if (startsWith(b, ascii('ftypavif'), 4) || startsWith(b, ascii('ftypavis'), 4)) return 'image/avif';
+  return null;
+}
+
+/** Pixel size from the header alone; null when it is not where it should be (truncated, AVIF, unknown). */
+function dimensions(b: Buffer, type: string): { width: number; height: number } | null {
+  if (type === 'image/png') {
+    return b.length >= 24 && startsWith(b, ascii('IHDR'), 12) ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } : null;
+  }
+  if (type === 'image/gif') return b.length >= 10 ? { width: b.readUInt16LE(6), height: b.readUInt16LE(8) } : null;
+  if (type === 'image/webp') {
+    if (startsWith(b, ascii('VP8X'), 12) && b.length >= 30) return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
+    if (startsWith(b, ascii('VP8L'), 12) && b.length >= 25 && b[20] === 0x2f) {
+      const bits = b.readUInt32LE(21);
+      return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
+    }
+    if (startsWith(b, ascii('VP8 '), 12) && b.length >= 30 && startsWith(b, [0x9d, 0x01, 0x2a], 23)) {
+      return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+    }
+    return null;
+  }
+  if (type === 'image/jpeg') {
+    let at = 2;
+    for (let n = 0; n < MAX_JPEG_SEGMENTS && at + 4 <= b.length; n++) {
+      if (b[at] !== 0xff) return null;
+      const marker = b[at + 1]!;
+      if (marker === 0xff) { at += 1; continue; } // fill byte
+      if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) { at += 2; continue; } // no length
+      if (marker === 0xd9 || marker === 0xda) return null; // end of image / start of scan: no frame header found
+      const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (isSof) return at + 9 <= b.length ? { width: b.readUInt16BE(at + 7), height: b.readUInt16BE(at + 5) } : null;
+      at += 2 + b.readUInt16BE(at + 2);
+    }
+  }
   return null;
 }
 
@@ -87,6 +125,8 @@ export class MediaStore {
       const declared = (res.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
       const actual = sniff(res.body);
       if (!ALLOWED.has(declared) || actual === null) return null;
+      const size = dimensions(res.body, actual);
+      if (size && (size.width < MIN_SIDE || size.height < MIN_SIDE)) return null;
       // Served with the type the bytes prove (a webp labelled image/jpeg is still a webp).
       return { contentType: actual, body: res.body };
     } catch {

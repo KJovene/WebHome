@@ -67,7 +67,10 @@ export const LEAK_TERMS = ['data breach(?:es)?', 'fuites? de donnees', '(?<!memo
 export const BREACH_TERMS = ['breach(?:es)?'];
 export const BREACH_CONTEXT_TERMS = ['data', 'donnees', 'records?', 'customers?', 'clients?', 'users?'];
 
-/** « Sortie »: a release word, or a known tech followed by a version number. `stable`/`disponible` alone do not count. */
+/**
+ * « Sortie »: a release word in the TITLE only, or a known tech followed by a version number in title or
+ * summary. `stable`/`disponible` alone do not count.
+ */
 export const RELEASE_TERMS = [
   'released?', 'sortie', 'launch(?:es|ed)?', 'lance', 'now stable', 'version stable',
   'est (?:desormais |maintenant )?disponible', 'is (?:now )?available',

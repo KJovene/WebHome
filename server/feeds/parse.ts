@@ -50,7 +50,8 @@ export function stripSourceSuffix(title: string, source: string): string {
 /** Plain text only, never HTML: tags stripped, entities decoded, whitespace collapsed, ≤ 280 chars cut at a word. */
 export function toSummary(htmlOrText: string): string | null {
   // Same order as cleanTitle: escaped markup (&lt;p&gt;) becomes real markup, is stripped, then double-encoded text is decoded.
-  const t = decodeHTML(stripTags(decodeHTML(htmlOrText.slice(0, 8_000)))).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+  // The 8 000-char cut can leave a tag half open (« <a href="… »): dropped with whatever follows it.
+  const t = decodeHTML(stripTags(decodeHTML(htmlOrText.slice(0, 8_000)))).replace(/<[^<>]*$/, '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
   if (!t) return null;
   if (t.length <= MAX_SUMMARY) return t;
   let head = t.slice(0, MAX_SUMMARY - 1);

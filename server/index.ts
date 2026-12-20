@@ -94,6 +94,7 @@ async function refreshFeeds(): Promise<void> {
   publishIfChanged();
   await feeds.discoverImages();
   publishIfChanged();
+  await media.purge(); // keeps the 300 MB cap between the daily runs (never throws)
 }
 
 try { purge(); } catch (err) { console.error('[boot:purge]', err); }

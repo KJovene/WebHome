@@ -60,6 +60,14 @@ export function openDb(file: string): Db {
   db.exec(SCHEMA);
   // Columns added after the first release: tables created by an older version get them in place.
   const have = new Set((db.prepare("SELECT name FROM pragma_table_info('feed_items')").all() as { name: string }[]).map((c) => c.name));
-  for (const [name, def] of FEED_ITEM_COLUMNS) if (!have.has(name)) db.exec(`ALTER TABLE feed_items ADD COLUMN ${name} ${def}`);
+  let added = false;
+  for (const [name, def] of FEED_ITEM_COLUMNS) {
+    if (have.has(name)) continue;
+    db.exec(`ALTER TABLE feed_items ADD COLUMN ${name} ${def}`);
+    added = true;
+  }
+  // The new columns are NULL on existing rows and a 304 would never fill them: forget the conditional-request
+  // state once so the next refresh is a full GET.
+  if (added) db.exec('UPDATE feed_meta SET etag = NULL, last_modified = NULL');
   return db;
 }

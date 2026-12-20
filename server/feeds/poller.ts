@@ -17,7 +17,7 @@ const PAGE_MAX_BYTES = 1_000_000;
 const PAGE_TIMEOUT_MS = 5_000;
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const CATEGORIES: NewsCategory[] = ['devweb', 'cyber'];
-/** Titles served per column: the veille page shows them all, the overview its first 8 or 14. */
+/** Titles served per column: the veille page shows them all, the overview its first 7 or 13. */
 export const NEWS_PER_CATEGORY = 30;
 
 interface MetaRow { etag: string | null; last_modified: string | null }

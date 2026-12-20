@@ -67,6 +67,11 @@ describe('richer items', () => {
     const xml = `<rss><channel><item><title>T</title><link>https://e.com/i</link><description><![CDATA[${'<img '.repeat(400_000)}]]></description></item></channel></rss>`;
     expect(time(() => parseFeed(xml, 'devweb', 'S'))).toBeLessThan(300);
   });
+  it('toSummary drops a trailing unterminated tag fragment left by the cut', () => {
+    expect(toSummary('Un chapeau <a href="https://exemple.test/lien-coupé')).toBe('Un chapeau');
+    expect(toSummary('<p>Texte</p> suite <img src="x')).toBe('Texte suite');
+  });
+
   it('toSummary never leaves a lone surrogate', () => {
     const s = toSummary('😀'.repeat(300))!;
     expect(s.endsWith('…')).toBe(true);
@@ -366,7 +371,9 @@ describe('FeedPoller topics and une', () => {
     expect(top).toMatchObject({ title: alertTitle, source: 'Zataz', category: 'cyber', publishedAt: T0 - 2 * H, important: true, otherSources: [] });
     expect(top!.score).toBeGreaterThanOrEqual(6);
     expect(top!.tags.map((t) => t.label)).toContain('Exploitée');
-    expect(top!.image).toBe(`/api/media/${top!.id}`);
+    expect(top!.id).toMatch(/^cyber:[0-9a-f]{40}$/);
+    expect(top!.image).toMatch(/^\/api\/media\/[0-9a-f]{40}\?v=[0-9a-f]{8}$/);
+    expect(top!.image).toContain(top!.id.slice('cyber:'.length));
     expect(other).toMatchObject({ title: 'Quokka', image: null, score: 0, important: false, tags: [] });
     expect(une).toEqual([top!.id]);
     expect(news.devweb).toEqual([]);

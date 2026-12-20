@@ -35,6 +35,65 @@ const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const ID = 'a'.repeat(40);
 
 describe('MediaStore', () => {
+  describe('tiny images (tracking pixels) are refused, from the header alone', () => {
+    const be32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+    const le16 = (n: number) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
+    const png = (w: number, h: number) => Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), be32(13), Buffer.from('IHDR'), be32(w), be32(h), Buffer.from([8, 6, 0, 0, 0]), Buffer.alloc(8),
+    ]);
+    const gif = (w: number, h: number) => Buffer.concat([Buffer.from('GIF89a'), le16(w), le16(h), Buffer.alloc(8)]);
+    const riff = (chunk: Buffer) => Buffer.concat([Buffer.from('RIFF'), Buffer.from([0x40, 0, 0, 0]), Buffer.from('WEBP'), chunk]);
+    const vp8x = (w: number, h: number) => riff(Buffer.concat([
+      Buffer.from('VP8X'), Buffer.from([10, 0, 0, 0]), Buffer.alloc(4), Buffer.from([(w - 1) & 255, ((w - 1) >> 8) & 255, ((w - 1) >> 16) & 255,
+        (h - 1) & 255, ((h - 1) >> 8) & 255, ((h - 1) >> 16) & 255]), Buffer.alloc(4)]));
+    const vp8l = (w: number, h: number) => {
+      const bits = Buffer.alloc(4);
+      bits.writeUInt32LE(((w - 1) | ((h - 1) << 14)) >>> 0);
+      return riff(Buffer.concat([Buffer.from('VP8L'), Buffer.from([5, 0, 0, 0]), Buffer.from([0x2f]), bits, Buffer.alloc(4)]));
+    };
+    const vp8 = (w: number, h: number) => riff(Buffer.concat([
+      Buffer.from('VP8 '), Buffer.from([10, 0, 0, 0]), Buffer.from([0x10, 0, 0]), Buffer.from([0x9d, 0x01, 0x2a]), le16(w), le16(h), Buffer.alloc(4)]));
+    const jpeg = (w: number, h: number) => {
+      const be16 = (n: number) => Buffer.from([n >> 8, n & 255]);
+      return Buffer.concat([
+        Buffer.from([0xff, 0xd8]), Buffer.from([0xff, 0xe0]), be16(16), Buffer.alloc(14),   // APP0
+        Buffer.from([0xff, 0xdb]), be16(4), Buffer.alloc(2),                                // DQT
+        Buffer.from([0xff, 0xc2]), be16(11), Buffer.from([8]), be16(h), be16(w), Buffer.from([1, 1, 0x11, 0]), // SOF2 (progressive)
+        Buffer.from([0xff, 0xda]), Buffer.alloc(6),
+      ]);
+    };
+    const cases: [string, string, (w: number, h: number) => Buffer][] = [
+      ['PNG', 'image/png', png], ['GIF', 'image/gif', gif], ['WEBP VP8X', 'image/webp', vp8x], ['WEBP VP8L', 'image/webp', vp8l],
+      ['WEBP VP8', 'image/webp', vp8], ['JPEG', 'image/jpeg', jpeg],
+    ];
+
+    it.each(cases)('%s: 1×1 and 31×200 refused, 32×32 and 640×360 kept', async (_n, type, make) => {
+      const get = async (w: number, h: number) => new MediaStore(mkdtempSync(join(dir, 'c-')), vi.fn(async () => ok(type, make(w, h)))).get(ID, 'https://img.example/a');
+      expect(await get(1, 1)).toBeNull();
+      expect(await get(31, 200)).toBeNull();
+      expect(await get(200, 31)).toBeNull();
+      expect(await get(32, 32)).not.toBeNull();
+      expect(await get(640, 360)).not.toBeNull();
+    });
+
+    it('does not check what it cannot read (AVIF, truncated headers) and bounds the JPEG scan', async () => {
+      expect(await new MediaStore(join(dir, 'a'), vi.fn(async () => ok('image/avif', AVIF))).get(ID, 'https://img.example/a')).not.toBeNull();
+      // 200 empty APPn segments of 4 bytes: no SOF within the bound → not rejected, not an endless loop.
+      const segs = Buffer.concat(Array.from({ length: 200 }, () => Buffer.from([0xff, 0xe1, 0, 4, 0, 0])));
+      const body = Buffer.concat([Buffer.from([0xff, 0xd8]), segs]);
+      expect(await new MediaStore(join(dir, 'b'), vi.fn(async () => ok('image/jpeg', body))).get(ID, 'https://img.example/a')).not.toBeNull();
+    });
+  });
+
+  it.each(['image/jpg', 'image/pjpeg'])('accepts %s when the bytes are a JPEG, and serves it as image/jpeg', async (type) => {
+    const store = new MediaStore(dir, vi.fn(async () => ok(type, JPEG)));
+    expect(await store.get(ID, 'https://img.example/a')).toEqual({ contentType: 'image/jpeg', body: JPEG });
+  });
+
+  it('image/jpg with bytes that are not a JPEG is still refused', async () => {
+    expect(await new MediaStore(dir, vi.fn(async () => ok('image/jpg', SVG))).get(ID, 'https://img.example/a')).toBeNull();
+  });
+
   it.each([
     ['image/png', PNG, 'image/png'],
     ['image/jpeg', JPEG, 'image/jpeg'],
@@ -333,6 +392,13 @@ describe('GET /api/media/:id', () => {
     expect(res.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
     expect(Buffer.from(await res.arrayBuffer())).toEqual(PNG);
     expect(fetcher).toHaveBeenCalledWith('https://img.example/a.png', expect.anything());
+  });
+
+  it('ignores the ?v= cache-buster of the topic image URL', async () => {
+    insertItem(ID, 'https://img.example/a.png');
+    const res = await app.request(`/api/media/${ID}?v=1a2b3c4d`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/png');
   });
 
   it('404 JSON (no-store) for an unknown id, an item without image, a malformed id', async () => {

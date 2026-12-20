@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { NewsCategory, NewsTopic } from '../../shared/types.js';
 import { buildTopics, outletKey, pickUne, sameStory, tagItem, type StoredItem } from '../../server/feeds/importance.js';
@@ -67,6 +68,13 @@ describe('tagItem', () => {
       .toEqual({ tags: [{ label: 'Avis CERT-FR', tone: 'grey' }], weight: 2 });
     expect(tagItem(item({ category: 'devweb', title: 'Chrome 143 is now available' })))
       .toEqual({ tags: [{ label: 'Sortie', tone: 'blue' }], weight: 4 });
+  });
+
+  it('Sortie: release words count in the title only; tech + version in title or summary', () => {
+    const tag = (over: Partial<StoredItem> & { title: string }) => tagItem(item({ category: 'devweb', ...over })).tags.map((t) => t.label);
+    expect(tag({ title: 'Apple dévoile du neuf', summary: 'Apple lance un nouveau MacBook Air' })).toEqual([]);
+    expect(tag({ title: 'Go 1.28 RC 1 is released' })).toEqual(['Sortie']);
+    expect(tag({ title: 'Une nouveauté de plus', summary: 'La mise à jour apporte TypeScript 7.1 et ses nouveautés' })).toEqual(['Sortie']);
   });
 
   it('weights Populaire 4 from 300 points and 6 from 600', () => {
@@ -175,7 +183,7 @@ describe('buildTopics', () => {
     const thn = item({ title: 'Fortinet patches actively exploited FortiOS bug (CVE-2026-24858)', source: 'The Hacker News',
       publishedAt: NOW - 2 * HOUR });
     const t = only(buildTopics([thn, bc], NOW), 'cyber');
-    expect(t).toMatchObject({ id: bc.id, title: bc.title, link: bc.link, source: 'BleepingComputer', otherSources: ['The Hacker News'],
+    expect(t).toMatchObject({ id: `cyber:${bc.id}`, title: bc.title, link: bc.link, source: 'BleepingComputer', otherSources: ['The Hacker News'],
       publishedAt: NOW - 2 * HOUR, category: 'cyber' });
     expect(t.tags.map((x) => x.label)).toEqual(['Exploitée', 'Critique', 'CVE-2026-24858', '2 sources']);
     expect(t.tags.at(-1)).toEqual({ label: '2 sources', tone: 'grey' });
@@ -212,7 +220,7 @@ describe('buildTopics', () => {
     const a = item({ title: 'LockBit ransomware hits French hospital network', publishedAt: NOW - 3 * HOUR });
     const b = item({ title: 'LockBit ransomware hits French hospital network (update)', publishedAt: NOW - HOUR });
     const t = only(buildTopics([a, b], NOW), 'cyber');
-    expect(t.id).toBe(a.id);
+    expect(t.id).toBe(`cyber:${a.id}`);
     expect(t.otherSources).toEqual([]);
     expect(t.tags.map((x) => x.label)).toEqual(['Rançongiciel']);
   });
@@ -222,7 +230,7 @@ describe('buildTopics', () => {
     const bridge = item({ title: 'Critical Ivanti EPMM flaw under attack', source: 'Zataz', publishedAt: NOW - 2 * HOUR });
     const c = item({ title: 'Critical Ivanti EPMM flaw under attack CVE-2026-2222', source: 'The Hacker News', publishedAt: NOW - HOUR });
     const topics = buildTopics([a, bridge, c], NOW).cyber;
-    expect(topics.map((t) => t.id)).toEqual([c.id, a.id]);
+    expect(topics.map((t) => t.id)).toEqual([`cyber:${c.id}`, `cyber:${a.id}`]);
     expect(topics[1]!.otherSources).toEqual(['Zataz']);
     expect(topics[0]!.otherSources).toEqual([]);
   });
@@ -243,9 +251,9 @@ describe('buildTopics', () => {
     const c = item({ title: 'Fortinet CVE-2026-24858', source: 'The Hacker News', publishedAt: NOW - 3 * HOUR, summary: 'Résumé C',
       imageUrl: 'https://img.example/c.jpg' });
     const t = only(buildTopics([c, b, a], NOW), 'cyber');
-    expect(t.image).toBe(`/api/media/${b.id}`);
+    expect(t.image).toBe(`/api/media/${b.id}?v=${createHash('sha1').update('https://img.example/b.jpg').digest('hex').slice(0, 8)}`);
     expect(t.summary).toBe('Résumé B');
-    expect(t.id).toBe(a.id);
+    expect(t.id).toBe(`cyber:${a.id}`);
     const lone = only(buildTopics([item({ title: 'Nothing here' })], NOW), 'cyber');
     expect(lone.image).toBeNull();
     expect(lone.summary).toBeNull();
@@ -255,7 +263,7 @@ describe('buildTopics', () => {
     const old = item({ title: 'Older story about routers', publishedAt: NOW - 10 * HOUR });
     const recent = item({ title: 'Recent story about printers', publishedAt: NOW - HOUR });
     const t = buildTopics([old, recent], NOW);
-    expect(t.cyber.map((x) => x.id)).toEqual([recent.id, old.id]);
+    expect(t.cyber.map((x) => x.id)).toEqual([`cyber:${recent.id}`, `cyber:${old.id}`]);
     expect(t.devweb).toEqual([]);
     expect(buildTopics([], NOW)).toEqual({ devweb: [], cyber: [] });
   });
@@ -289,7 +297,7 @@ describe('buildTopics', () => {
     const a = item({ title: 'Faille CVE-2026-4444 dans Exchange', feedUrl: CERT_ALERTE_URL, source: 'CERT-FR alertes', publishedAt: NOW - 80 * HOUR });
     const b = item({ title: 'Exchange CVE-2026-4444', source: 'Zataz', publishedAt: null, fetchedAt: NOW - 2 * HOUR });
     const t = only(buildTopics([a, b], NOW), 'cyber');
-    expect(t.id).toBe(a.id);
+    expect(t.id).toBe(`cyber:${a.id}`);
     expect(t.publishedAt).toBe(NOW - 2 * HOUR);
     expect(t.score).toBe(10 + 3 + 3);
   });
@@ -357,7 +365,7 @@ describe('fix round 1', () => {
     const b = item({ title: 'Ivanti EPMM flaw CVE-2026-2222 under attack', source: 'The Hacker News', publishedAt: NOW - 3 * HOUR });
     const topics = buildTopics([a, roundup, b], NOW).cyber;
     // A and B each represent their own topic (the roundup joins the first one it matches).
-    expect(topics.map((t) => t.id)).toEqual([b.id, a.id]);
+    expect(topics.map((t) => t.id)).toEqual([`cyber:${b.id}`, `cyber:${a.id}`]);
     expect(topics[1]!.otherSources).toEqual(['CERT-FR']);
     // the summary CVE still tags the roundup
     expect(labels(roundup)).toEqual(['CVE-2026-1111', 'Avis CERT-FR']);
@@ -368,7 +376,7 @@ describe('fix round 1', () => {
     const roundup = item({ title: 'Patch Tuesday: CVE-2026-1111 and CVE-2026-2222', source: 'Zataz', publishedAt: NOW - 4 * HOUR });
     const b = item({ title: 'SharePoint CVE-2026-2222 exploited', source: 'The Hacker News', publishedAt: NOW - 3 * HOUR });
     const topics = buildTopics([a, roundup, b], NOW).cyber;
-    expect(topics.map((t) => t.id)).toEqual([b.id, a.id]);
+    expect(topics.map((t) => t.id)).toEqual([`cyber:${b.id}`, `cyber:${a.id}`]);
     expect(topics[1]!.otherSources).toEqual(['Zataz']);
     expect(topics[0]!.otherSources).toEqual([]);
   });

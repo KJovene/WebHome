@@ -3,6 +3,7 @@
  * score and the daily « À la une ». Pure and rule-based (spec 2026-12-20 §6 + §6.1); every word list,
  * weight and threshold is in rules.ts.
  */
+import { createHash } from 'node:crypto';
 import type { NewsCategory, NewsTag, NewsTopic } from '../../shared/types.js';
 import {
   BREACH_CONTEXT_TERMS, BREACH_TERMS, CERT_FR, CRITICAL_TERMS, EXPLOITED_TERMS, FRESHNESS, IMPORTANT_SCORE, JACCARD_MIN, MIN_SHARED_WORDS,
@@ -61,7 +62,7 @@ function entry(kind: Exclude<TagKind, 'sources'>, label = TAGS[kind].label, weig
   return { kind, label, tone: TAGS[kind].tone, weight };
 }
 
-function tagEntries(i: StoredItem, text: string, cves: string[]): TagEntry[] {
+function tagEntries(i: StoredItem, text: string, cves: string[], title: string): TagEntry[] {
   const out: TagEntry[] = [];
   if (i.category === 'cyber') {
     const cert = certFrFeed(i);
@@ -73,7 +74,8 @@ function tagEntries(i: StoredItem, text: string, cves: string[]): TagEntry[] {
     if (cves[0]) out.push(entry('cve', cves[0]));
     if (cert === 'avis') out.push(entry('avis'));
   } else {
-    if (RELEASE.test(text) || TECH_VERSION.test(text)) out.push(entry('sortie'));
+    // Release words in the title only (a summary « lance un nouveau MacBook » is no release); tech + version in title or summary.
+    if (RELEASE.test(title) || TECH_VERSION.test(text)) out.push(entry('sortie'));
     const tier = i.points === null ? undefined : POPULAR_TIERS.find((t) => i.points! >= t.minPoints);
     if (tier) out.push(entry('populaire', undefined, tier.weight));
   }
@@ -86,7 +88,7 @@ const toTags = (entries: TagEntry[]): NewsTag[] => entries.map(({ label, tone })
 /** The tags of one item (category-scoped, whole words, case- and accent-insensitive) and their total weight. */
 export function tagItem(item: StoredItem): { tags: NewsTag[]; weight: number } {
   const text = itemText(item);
-  const entries = tagEntries(item, text, cveIds(text));
+  const entries = tagEntries(item, text, cveIds(text), normalize(item.title));
   return { tags: toTags(entries), weight: sumWeights(entries) };
 }
 
@@ -116,7 +118,7 @@ function features(item: StoredItem): Features {
   const words = new Set(title.split(WORD_SPLIT).filter((w) => w.length >= MIN_WORD_LENGTH && !STOP_WORDS.has(w)));
   const numbers = new Set([...title.matchAll(NUMBER)].map((m) => m[1]!.replace(',', '.')));
   return { item, time: item.publishedAt ?? item.fetchedAt, outlet: outletKey(item), cves: new Set(cveIds(normTitle)), words, numbers,
-    entries: tagEntries(item, text, cves) };
+    entries: tagEntries(item, text, cves, normTitle) };
 }
 
 const intersects = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => b.has(x));
@@ -139,8 +141,9 @@ function sameStoryF(a: Features, b: Features): boolean {
 }
 
 /**
- * Same story: same category, and a shared title CVE id or Jaccard ≥ 0.5 on significant title words —
- * never when both titles carry CVE ids with none in common (nor, likewise, numbers with none in common).
+ * Same story: same category, and a shared title CVE id, or (without CVE ids on both) Jaccard ≥ 0.5 on
+ * significant title words with at least 3 words in common — never when both titles carry CVE ids with none
+ * in common, nor, likewise, numbers with none in common (« Chrome 142 » / « Chrome 143 »).
  */
 export function sameStory(a: StoredItem, b: StoredItem): boolean {
   return sameStoryF(features(a), features(b));
@@ -222,14 +225,16 @@ function toTopic(members: Features[], now: number): NewsTopic {
   const withImage = members.find((m) => m.item.imageUrl !== null);
 
   return {
-    id: rep.item.id,
+    // Category-prefixed: a link listed in both columns is two topics, with two ids.
+    id: `${rep.item.category}:${rep.item.id}`,
     category: rep.item.category,
     title: rep.item.title,
     link: rep.item.link,
     source: rep.item.source,
     otherSources: [...outlets].filter(([key]) => key !== rep.outlet).map(([, name]) => name),
     summary: members.find((m) => m.item.summary !== null)?.item.summary ?? null,
-    image: withImage ? `/api/media/${withImage.item.id}` : null,
+    // The media route takes the raw item id; ?v= (ignored by the relay) changes the URL when the image does, past the 7-day browser cache.
+    image: withImage ? `/api/media/${withImage.item.id}?v=${createHash('sha1').update(withImage.item.imageUrl!).digest('hex').slice(0, 8)}` : null,
     publishedAt: newest,
     tags: toTags(entries),
     score,
