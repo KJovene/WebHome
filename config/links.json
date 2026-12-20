@@ -1,0 +1,27 @@
+[
+  {
+    "title": "Mes sites",
+    "links": [
+      { "label": "Portfolio", "url": "https://kevinjovene.fr", "monitor": "Portfolio" },
+      { "label": "CyberLab", "url": "https://cyberlab.kevinjovene.fr", "monitor": "CyberLab" },
+      { "label": "Recettes", "url": "https://recettes.kevinjovene.fr", "monitor": "Recettes" }
+    ]
+  },
+  {
+    "title": "Admin (VPN)",
+    "links": [
+      { "label": "Coolify", "url": "https://coolify.kevinjovene.fr", "vpn": true, "monitor": "Coolify" },
+      { "label": "n8n", "url": "https://n8n.kevinjovene.fr", "vpn": true, "monitor": "n8n" },
+      { "label": "Uptime Kuma", "url": "https://status.kevinjovene.fr", "vpn": true, "monitor": "Uptime Kuma" },
+      { "label": "wg-easy", "url": "http://10.8.0.1:51821", "vpn": true }
+    ]
+  },
+  {
+    "title": "Outils",
+    "links": [
+      { "label": "GitHub", "url": "https://github.com/KJovene" },
+      { "label": "Claude", "url": "https://claude.ai" },
+      { "label": "OVH", "url": "https://www.ovh.com/manager/" }
+    ]
+  }
+]

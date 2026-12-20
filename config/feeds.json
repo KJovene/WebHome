@@ -1,0 +1,13 @@
+[
+  { "category": "devweb", "source": "Smashing Magazine", "url": "https://www.smashingmagazine.com/feed/" },
+  { "category": "devweb", "source": "CSS-Tricks", "url": "https://css-tricks.com/feed/" },
+  { "category": "devweb", "source": "web.dev", "url": "https://web.dev/feed.xml" },
+  { "category": "devweb", "source": "Chrome for Developers", "url": "https://developer.chrome.com/static/blog/feed.xml" },
+  { "category": "devweb", "source": "Hacker News", "url": "https://hnrss.org/frontpage?points=150" },
+  { "category": "devweb", "source": "Korben", "url": "https://korben.info/feed" },
+  { "category": "cyber", "source": "CERT-FR alertes", "url": "https://www.cert.ssi.gouv.fr/alerte/feed/" },
+  { "category": "cyber", "source": "CERT-FR avis", "url": "https://www.cert.ssi.gouv.fr/avis/feed/" },
+  { "category": "cyber", "source": "The Hacker News", "url": "https://feeds.feedburner.com/TheHackersNews" },
+  { "category": "cyber", "source": "BleepingComputer", "url": "https://www.bleepingcomputer.com/feed/" },
+  { "category": "cyber", "source": "Zataz", "url": "https://www.zataz.com/feed/" }
+]

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel><title>Rich</title>
+<item>
+  <title>Smashing piece</title><link>https://www.smashingmagazine.com/2026/12/piece/</link>
+  <description><![CDATA[<p>Learn about <b>grid</b> &eacute;tonnant layouts.</p>]]></description>
+  <media:content url="https://archive.smashing.media/img/a.png" medium="image" type="image/png"/>
+  <enclosure url="https://archive.smashing.media/img/b.png" type="image/png" length="0"/>
+</item>
+<item>
+  <title>Korben piece</title><link>https://korben.info/piece.html</link>
+  <description>Court r&amp;eacute;sum&amp;eacute;</description>
+  <enclosure url="https://korben.info/img/c.jpg" type="image/jpeg" length="1"/>
+  <content:encoded><![CDATA[<p>Hello <img class="x" src="/wp/inline.jpg" alt=""/></p>]]></content:encoded>
+</item>
+<item>
+  <title>Body image only</title><link>https://korben.info/body.html</link>
+  <description>x</description>
+  <content:encoded><![CDATA[<p><img src="/wp/inline.jpg"></p>]]></content:encoded>
+</item>
+<item>
+  <title>THN piece</title><link>https://thehackernews.com/2026/12/p.html</link>
+  <description>Attackers exploit a flaw.</description>
+  <media:content url="https://blogger.googleusercontent.com/img/d.jpg?w=300"/>
+</item>
+<item>
+  <title>Video not image</title><link>https://example.com/video</link>
+  <media:content url="https://example.com/v.mp4" type="video/mp4"/>
+</item>
+<item>
+  <title>Evil image</title><link>https://example.com/evil</link>
+  <media:content url="javascript:alert(1)" type="image/png"/>
+  <enclosure url="data:image/png;base64,AAAA" type="image/png"/>
+</item>
+<item>
+  <title>HN story</title><link>https://news.ycombinator.com/item?id=1</link>
+  <description><![CDATA[<p>Article URL: <a href="https://example.com/x">https://example.com/x</a></p><p>Points: 312</p><p># Comments: 107</p>]]></description>
+</item>
+<item>
+  <title>CERT-FR avis</title><link>https://www.cert.ssi.gouv.fr/avis/CERTFR-2026-AVI-1/</link>
+  <description>Multiples vulnérabilités dans le noyau Linux</description>
+</item>
+</channel></rss>

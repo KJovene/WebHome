@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Hostile</title>
+<item><title>Tom &amp;amp; Jerry &amp;#39;quoted&amp;#39; &#39;x&#39; &lt;b&gt;bold&lt;/b&gt; <![CDATA[<i>cdata</i> <script>alert(1)</script>]]></title><link>https://example.com/ok</link><pubDate>Thu, 17 Dec 2026 09:00:00 GMT</pubDate></item>
+<item><title>Evil</title><link>javascript:alert(1)</link><pubDate>Wed, 16 Dec 2026 11:00:00 GMT</pubDate></item>
+<item><title>No date</title><link>https://example.com/nodate</link></item>
+<item><title>Bad date</title><link>https://example.com/baddate</link><pubDate>not a date</pubDate></item>
+</channel></rss>
