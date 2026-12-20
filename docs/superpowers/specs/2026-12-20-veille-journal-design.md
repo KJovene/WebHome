@@ -82,7 +82,10 @@ casse dans titre + chapeau, en français et en anglais :
 
 **Regroupement** (« même sujet ») : deux articles de sources différentes sont le même sujet s'ils
 partagent un identifiant CVE, ou si l'indice de Jaccard sur leurs mots significatifs du titre
-(minuscules, sans accents, sans mots vides FR/EN, mots ≥ 4 lettres) est ≥ 0,5. Un sujet regroupé
+(minuscules, sans accents, sans mots vides FR/EN, mots ≥ 4 lettres) est ≥ 0,5 **et** qu'ils
+partagent au moins 3 mots significatifs (ajout du 2026-12-20 : évite de fusionner des titres courts
+comme « Release notes »). Deux titres contenant des numéros sans aucun numéro commun, ou des CVE
+différentes, ne fusionnent jamais. Un sujet regroupé
 s'affiche **une seule fois** (l'article le plus ancien sert de titre principal, les autres sources
 sont listées), avec l'étiquette « N sources ».
 
