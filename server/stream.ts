@@ -18,7 +18,7 @@ export interface StateProviders {
 export const defaultProviders: StateProviders = {
   vps: () => null,
   monitors: () => null,
-  news: () => ({ news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [] }),
+  news: () => ({ news: { devweb: [], cyber: [] }, feedErrors: [] }),
   links: () => [],
 };
 

@@ -45,7 +45,7 @@ describe('parseFeed', () => {
   });
 
   it('uses the <source> element as publisher (Google News)', () => {
-    expect(parseFeed(fx('google.xml'), 'badminton', 'Google Actualités')[0]!.source).toBe('Le Monde');
+    expect(parseFeed(fx('google.xml'), 'devweb', 'Google Actualités')[0]!.source).toBe('Le Monde');
   });
 
   it('caps titles at 300 characters', () => {
@@ -162,10 +162,10 @@ describe('FeedPoller', () => {
   });
 
   it('shows the Google News publisher as source', async () => {
-    const feed: FeedConfig = { category: 'badminton', source: 'Google Actualités', url: 'https://g.test/rss' };
+    const feed: FeedConfig = { category: 'devweb', source: 'Google Actualités', url: 'https://g.test/rss' };
     const poller = new FeedPoller(db, [feed], (async () => xmlRes(fx('google.xml'))) as unknown as typeof fetch);
     await poller.refreshAll();
-    expect(poller.snapshot(14).news.badminton[0]!.source).toBe('Le Monde');
+    expect(poller.snapshot(14).news.devweb[0]!.source).toBe('Le Monde');
   });
 
   it('serves up to 30 titles per column (the veille page; the overview slices them)', async () => {
@@ -197,7 +197,7 @@ describe('FeedPoller isolation and limits', () => {
   const asFetch = (f: unknown): typeof fetch => f as typeof fetch;
 
   it('prunes a Google feed to 50 even when every item has another publisher', async () => {
-    const feed: FeedConfig = { category: 'badminton', source: 'Google Actualités', url: 'https://g.test/rss' };
+    const feed: FeedConfig = { category: 'devweb', source: 'Google Actualités', url: 'https://g.test/rss' };
     const items = Array.from({ length: 60 }, (_, i) =>
       `<item><title>t${i}</title><link>https://g.test/a${i}</link><pubDate>${new Date(Date.UTC(2026, 0, 1, 0, i)).toUTCString()}</pubDate><source url="https://p${i}.fr">Pub ${i}</source></item>`).join('');
     const poller = new FeedPoller(db, [feed], asFetch(async () => xmlRes(`<rss><channel>${items}</channel></rss>`)));
@@ -206,8 +206,8 @@ describe('FeedPoller isolation and limits', () => {
   });
 
   it('a publisher named like another feed does not prune that feed', async () => {
-    const real: FeedConfig = { category: 'badminton', source: 'Badzine', url: 'https://b.test/rss' };
-    const goog: FeedConfig = { category: 'badminton', source: 'Google', url: 'https://g.test/rss' };
+    const real: FeedConfig = { category: 'devweb', source: 'Badzine', url: 'https://b.test/rss' };
+    const goog: FeedConfig = { category: 'devweb', source: 'Google', url: 'https://g.test/rss' };
     const many = Array.from({ length: 60 }, (_, i) =>
       `<item><title>g${i}</title><link>https://g.test/${i}</link><pubDate>${new Date(Date.UTC(2026, 5, 1, 0, i)).toUTCString()}</pubDate><source url="https://x.fr">Badzine</source></item>`).join('');
     const poller = new FeedPoller(db, [real, goog], asFetch(async (u: string) =>
@@ -309,6 +309,21 @@ describe('FeedPoller and config changes (boot reconciliation)', () => {
     expect(poller.snapshot(14).news.devweb.map((i) => i.source)).toEqual(['Mine', 'Mine']);
   });
 
+  it('serves exactly the devweb and cyber columns', () => {
+    expect(Object.keys(new FeedPoller(db, []).snapshot(14).news).sort()).toEqual(['cyber', 'devweb']);
+  });
+
+  it('drops the rows of the retired badminton feeds at boot', () => {
+    db.prepare(`INSERT INTO feed_items (feed_url, id, category, source, title, link, published_at, fetched_at)
+                VALUES ('https://www.badzine.net/feed/', 'b1', 'badminton', 'Badzine', 'Vieux match', 'https://b.test/1', 1, 1)`).run();
+    db.prepare('INSERT INTO feed_meta (url, etag) VALUES (?, ?)').run('https://www.badzine.net/feed/', '"x"');
+    const feed: FeedConfig = { category: 'devweb', source: 'Mine', url: 'https://mine.test/rss' };
+    const poller = new FeedPoller(db, [feed]);
+    expect(rows()).toEqual([]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM feed_meta').get()).toEqual({ n: 0 });
+    expect(Object.keys(poller.snapshot(14).news).sort()).toEqual(['cyber', 'devweb']);
+  });
+
   it('an empty config empties the cache', async () => {
     const feed: FeedConfig = { category: 'devweb', source: 'Mine', url: 'https://mine.test/rss' };
     await new FeedPoller(db, [feed], asFetch(async () => xmlRes(fx('rss.xml')))).refreshAll();
@@ -320,11 +335,20 @@ describe('FeedPoller and config changes (boot reconciliation)', () => {
 describe('site config', () => {
   it('loads and validates the shipped config files', () => {
     const feeds = loadFeeds();
-    expect(feeds.length).toBe(14);
-    expect(new Set(feeds.map((f) => f.category))).toEqual(new Set(['badminton', 'devweb', 'cyber']));
+    expect(feeds.length).toBe(11);
+    expect(new Set(feeds.map((f) => f.category))).toEqual(new Set(['devweb', 'cyber']));
+    expect(JSON.stringify(feeds)).not.toMatch(/badminton/i);
     const links = loadLinks();
     expect(links.map((g) => g.title)).toEqual(['Mes sites', 'Admin (VPN)', 'Outils']);
     expect(links[1]!.links.every((l) => l.vpn)).toBe(true);
+  });
+
+  it('rejects the retired badminton category', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'cfg-'));
+    writeFileSync(join(dir, 'feeds.json'), JSON.stringify([{ category: 'badminton', source: 'x', url: 'https://x.test/rss' }]));
+    expect(() => loadFeeds(dir)).toThrow(/feeds\.json is invalid/);
   });
 
   it('fails fast with a clear error when malformed', async () => {
@@ -356,7 +380,7 @@ describe('headline cleanup (fix round 1)', () => {
       { title: 'Rust 1.80 - what is new', link: 'https://g.test/3', date: T0, publisher: 'Korben' },
       { title: 'Howl.Link', link: 'https://g.test/4', date: T0, publisher: 'Howl.Link' },
     ]);
-    expect(parseFeed(xml, 'badminton', 'Google News').map((i) => i.title)).toEqual([
+    expect(parseFeed(xml, 'devweb', 'Google News').map((i) => i.title)).toEqual([
       'Etihad Replaces HSBC As BWF World Tour’s Title Sponsor',
       'Chambéry finit l’année en beauté',
       'Rust 1.80 - what is new',
@@ -368,7 +392,7 @@ describe('headline cleanup (fix round 1)', () => {
   });
 
   it('keeps one item per normalized headline in a column (newest wins), before the cap', async () => {
-    const feed: FeedConfig = { category: 'badminton', source: 'Google Actualités', url: 'https://g.test/rss' };
+    const feed: FeedConfig = { category: 'devweb', source: 'Google Actualités', url: 'https://g.test/rss' };
     const padel = 'Un complexe de 1 600 m² de padel et autres sports de raquette vient d’ouvrir à Vire Normandie';
     const xml = rss([
       { title: `${padel} - maville.com`, link: 'https://g.test/padel-1', date: T0 - 1 * H, publisher: 'maville.com' },
@@ -380,7 +404,7 @@ describe('headline cleanup (fix round 1)', () => {
     ]);
     const poller = new FeedPoller(db, [feed], asFetch(async () => xmlRes(xml)), () => T0);
     await poller.refreshAll();
-    const col = poller.snapshot(3).news.badminton;
+    const col = poller.snapshot(3).news.devweb;
     expect(col.map((i) => i.link)).toEqual(['https://g.test/padel-1', 'https://g.test/etihad-1', 'https://g.test/vietnam']);
   });
 

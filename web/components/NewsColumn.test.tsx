@@ -87,7 +87,7 @@ describe('NewsColumn', () => {
   });
 
   it('says so when a column has no article yet', () => {
-    render(<NewsColumn category="badminton" items={[]} errors={[]} limit={8} now={NOW} />);
+    render(<NewsColumn category="devweb" items={[]} errors={[]} limit={8} now={NOW} />);
     expect(screen.getByText('Aucun article pour le moment.')).toBeTruthy();
   });
 });
@@ -98,7 +98,7 @@ describe('news columns in the dashboard', () => {
 
   const state = (agents: AgentSession[]): DashboardState => ({
     now: NOW, agents, activity: [], monitors: null, vps: null,
-    news: { badminton: items(14, 'badminton'), devweb: items(14, 'devweb'), cyber: items(14, 'cyber') },
+    news: { devweb: items(14, 'devweb'), cyber: items(14, 'cyber') },
     feedErrors: [{ source: 'Zataz', category: 'cyber' }],
     links: [],
   });
@@ -124,7 +124,7 @@ describe('news columns in the dashboard', () => {
 
   it('shows 14 items per column without agents', async () => {
     const news = await renderWith([]);
-    for (const name of ['Badminton', 'Dev web', 'Cyber']) {
+    for (const name of ['Dev web', 'Cyber']) {
       const col = within(news).getByRole('heading', { name: new RegExp(`^${name}`) }).closest('section')!;
       expect(within(col).getAllByRole('listitem'), name).toHaveLength(14);
     }
@@ -132,7 +132,7 @@ describe('news columns in the dashboard', () => {
 
   it('shows 8 items per column while agents are shown', async () => {
     const news = await renderWith([working]);
-    for (const name of ['Badminton', 'Dev web', 'Cyber']) {
+    for (const name of ['Dev web', 'Cyber']) {
       const col = within(news).getByRole('heading', { name: new RegExp(`^${name}`) }).closest('section')!;
       expect(within(col).getAllByRole('listitem'), name).toHaveLength(8);
     }

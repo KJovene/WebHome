@@ -1,7 +1,4 @@
 [
-  { "category": "badminton", "source": "Badzine", "url": "https://www.badzine.net/feed/" },
-  { "category": "badminton", "source": "Google Actualités", "url": "https://news.google.com/rss/search?q=badminton&hl=fr&gl=FR&ceid=FR:fr" },
-  { "category": "badminton", "source": "Google News", "url": "https://news.google.com/rss/search?q=badminton%20BWF&hl=en&gl=US&ceid=US:en" },
   { "category": "devweb", "source": "Smashing Magazine", "url": "https://www.smashingmagazine.com/feed/" },
   { "category": "devweb", "source": "CSS-Tricks", "url": "https://css-tricks.com/feed/" },
   { "category": "devweb", "source": "web.dev", "url": "https://web.dev/feed.xml" },

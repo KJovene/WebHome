@@ -8,7 +8,7 @@ import type { LinkGroup } from '../shared/types.js';
 const httpUrl = z.url().refine((u) => /^https?:\/\//.test(u), 'must be http(s)');
 
 const feedsSchema = z.array(z.object({
-  category: z.enum(['badminton', 'devweb', 'cyber']),
+  category: z.enum(['devweb', 'cyber']),
   source: z.string().min(1),
   url: httpUrl,
 }));

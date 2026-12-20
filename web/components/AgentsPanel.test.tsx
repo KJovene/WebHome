@@ -22,7 +22,7 @@ const event = (id: number, extra: Partial<AgentEvent> = {}): AgentEvent => ({
 
 const baseState = (extra: Partial<DashboardState> = {}): DashboardState => ({
   now: NOW, agents: [], activity: [], monitors: null, vps: null,
-  news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [], links: [], ...extra,
+  news: { devweb: [], cyber: [] }, feedErrors: [], links: [], ...extra,
 });
 
 const json = (body: unknown, status = 200) =>

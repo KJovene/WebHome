@@ -1,7 +1,7 @@
 # WebHome
 
 Page de démarrage personnelle (`hub.kevinjovene.fr`) : activité en direct des agents Claude Code, état du
-VPS et des sites, veille (badminton, web, cybersécurité) et liens rapides. Hono + React/Vite, SQLite.
+VPS et des sites, veille (web, cybersécurité) et liens rapides. Hono + React/Vite, SQLite.
 
 ```bash
 npm install

@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import { NOW, baseState, newsItems, session } from '../testing/state';
 import { Overview } from './Overview';
 
-const news = { badminton: newsItems('badminton', 30), devweb: newsItems('devweb', 30), cyber: newsItems('cyber', 30) };
+const news = { devweb: newsItems('devweb', 30), cyber: newsItems('cyber', 30) };
 const rows = (name: string) => within(screen.getByRole('region', { name })).getAllByRole('listitem');
 
 describe('Overview', () => {
@@ -12,7 +12,7 @@ describe('Overview', () => {
     const root = container.querySelector<HTMLElement>('.dash')!;
     expect(root.dataset.agents).toBe('off');
     expect(root.querySelector('.area-agents')!.getAttribute('aria-hidden')).toBe('true');
-    for (const name of ['Badminton', 'Dev web', 'Cyber']) expect(rows(name)).toHaveLength(14);
+    for (const name of ['Dev web', 'Cyber']) expect(rows(name)).toHaveLength(14);
   });
 
   it('with agents: cards and feed shown, 8 titles per column', () => {
@@ -21,7 +21,7 @@ describe('Overview', () => {
     const root = container.querySelector<HTMLElement>('.dash')!;
     expect(root.dataset.agents).toBe('on');
     expect(screen.getByRole('article', { name: 'WebHome : en cours' })).toBeTruthy();
-    for (const name of ['Badminton', 'Dev web', 'Cyber']) expect(rows(name)).toHaveLength(8);
+    for (const name of ['Dev web', 'Cyber']) expect(rows(name)).toHaveLength(8);
   });
 
   it('keeps every area of the dashboard, links included', () => {

@@ -21,7 +21,7 @@ export interface VpsSnapshot { cpuPct: number; memPct: number; diskPct: number; 
    *  client appends to its buffer (shared/vps.ts mergeVps). */
   history: VpsPoint[] }
 export interface MonitorStatus { name: string; up: boolean; responseMs?: number; certDays?: number }
-export type NewsCategory = 'badminton' | 'devweb' | 'cyber';
+export type NewsCategory = 'devweb' | 'cyber';
 export interface FeedItem { id: string; category: NewsCategory; source: string; title: string;
   link: string; publishedAt: number | null }
 /** A configured feed whose last refresh failed, with the column it feeds. */

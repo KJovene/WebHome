@@ -8,7 +8,7 @@ type News = Record<NewsCategory, FeedItem[]>;
 const TIMEOUT_MS = 10_000;
 const MAX_BODY = 5_000_000;
 const KEEP_PER_SOURCE = 50;
-const CATEGORIES: NewsCategory[] = ['badminton', 'devweb', 'cyber'];
+const CATEGORIES: NewsCategory[] = ['devweb', 'cyber'];
 /** Titles served per column: the veille page shows them all, the overview its first 8 or 14. */
 export const NEWS_PER_CATEGORY = 30;
 
@@ -150,7 +150,7 @@ export class FeedPoller {
   }
 
   snapshot(perCategory: number): { news: News; feedErrors: FeedError[] } {
-    const news: News = { badminton: [], devweb: [], cyber: [] };
+    const news: News = { devweb: [], cyber: [] };
     const select = this.db.prepare(
       `SELECT id, category, source, title, link, published_at FROM feed_items
        WHERE category = ? AND feed_url IN (SELECT value FROM json_each(?))

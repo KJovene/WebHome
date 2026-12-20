@@ -53,18 +53,17 @@ describe('navBadges', () => {
   });
 
   describe('veille', () => {
-    it('counts the items under 6 h across the three columns', () => {
+    it('counts the items under 6 h across both columns', () => {
       const state = baseState({ news: {
-        badminton: newsItems('badminton', 10, 30 * MIN), // 30 min, 1 h 30, … 5 h 30 → 6 under 6 h
-        devweb: newsItems('devweb', 3, 5 * HOUR),        // 5 h → 1
-        cyber: newsItems('cyber', 2, 6 * HOUR),          // exactly 6 h is no longer new → 0
+        devweb: newsItems('devweb', 10, 30 * MIN),       // 30 min, 1 h 30, … 5 h 30 → 6 under 6 h
+        cyber: newsItems('cyber', 3, 5 * HOUR),          // 5 h → 1
       } });
       expect(navBadges(state, NOW).veille).toBe(7);
     });
 
     it('ignores items without a date', () => {
       const [first] = newsItems('cyber', 1, MIN);
-      const state = baseState({ news: { badminton: [], devweb: [], cyber: [{ ...first!, publishedAt: null }] } });
+      const state = baseState({ news: { devweb: [], cyber: [{ ...first!, publishedAt: null }] } });
       expect(navBadges(state, NOW).veille).toBe(0);
     });
   });

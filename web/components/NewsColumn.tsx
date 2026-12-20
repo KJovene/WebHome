@@ -3,10 +3,9 @@ import type { FeedItem, NewsCategory } from '../../shared/types';
 import { NEWS_NEW_MS, relativeFr } from '../lib/time';
 
 /** Column order, overview and veille page alike. */
-export const NEWS_COLUMNS: NewsCategory[] = ['badminton', 'devweb', 'cyber'];
+export const NEWS_COLUMNS: NewsCategory[] = ['devweb', 'cyber'];
 
 const NEWS_TITLES: Record<NewsCategory, string> = {
-  badminton: 'Badminton',
   devweb: 'Dev web',
   cyber: 'Cyber',
 };

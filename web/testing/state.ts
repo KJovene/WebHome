@@ -25,5 +25,5 @@ export const newsItems = (category: NewsCategory, count: number, firstAgeMs = HO
 
 export const baseState = (extra: Partial<DashboardState> = {}): DashboardState => ({
   now: NOW, agents: [], activity: [], monitors: null, vps: null,
-  news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [], links: [], ...extra,
+  news: { devweb: [], cyber: [] }, feedErrors: [], links: [], ...extra,
 });

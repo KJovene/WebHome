@@ -6,7 +6,7 @@ import { FakeEventSource } from './testing/FakeEventSource';
 
 const state: DashboardState = {
   now: Date.now(), agents: [], activity: [], monitors: null, vps: null,
-  news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [],
+  news: { devweb: [], cyber: [] }, feedErrors: [],
   links: [{ title: 'Outils', links: [{ label: 'GitHub', url: 'https://github.com/KJovene' }] }],
 };
 
@@ -132,7 +132,7 @@ describe('App', () => {
 
       fireEvent.click(entry(/^Veille/));
       expect(window.location.pathname).toBe('/veille');
-      expect(screen.getByRole('region', { name: 'Badminton' })).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'Dev web' })).toBeTruthy();
       expect(entry(/^Veille/).getAttribute('aria-current')).toBe('page');
 
       fireEvent.click(entry(/^Agents/));
@@ -147,7 +147,7 @@ describe('App', () => {
         window.history.replaceState(null, '', '/veille');
         window.dispatchEvent(new PopStateEvent('popstate'));
       });
-      expect(screen.getByRole('region', { name: 'Badminton' })).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'Dev web' })).toBeTruthy();
 
       expect(FakeEventSource.instances).toHaveLength(1);
       expect(FakeEventSource.last.readyState).toBe(FakeEventSource.OPEN);
@@ -197,7 +197,7 @@ describe('App', () => {
       fireEvent.change(await screen.findByLabelText('Mot de passe'), { target: { value: 'pw' } });
       expect(window.location.pathname).toBe('/login');
       fireEvent.click(screen.getByRole('button', { name: 'Se connecter' }));
-      expect(await screen.findByRole('region', { name: 'Badminton' })).toBeTruthy();
+      expect(await screen.findByRole('region', { name: 'Dev web' })).toBeTruthy();
       expect(window.location.pathname).toBe('/veille');
     });
 

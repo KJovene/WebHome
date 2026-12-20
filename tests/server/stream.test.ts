@@ -73,7 +73,7 @@ describe('GET /api/state', () => {
     const s = (await res.json()) as DashboardState;
     expect(s).toMatchObject({
       agents: [], activity: [], monitors: null, vps: null,
-      news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [], links: [],
+      news: { devweb: [], cyber: [] }, feedErrors: [], links: [],
     });
     expect(typeof s.now).toBe('number');
   });
@@ -83,7 +83,7 @@ describe('GET /api/state', () => {
       config: { ...loadConfig({ NODE_ENV: 'test' }), loginPasswordHash: hash }, db, hub, events: store,
       providers: {
         vps: () => null, monitors: () => [{ name: 'a', up: true }],
-        news: () => ({ news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [{ source: 'X', category: 'cyber' }] }),
+        news: () => ({ news: { devweb: [], cyber: [] }, feedErrors: [{ source: 'X', category: 'cyber' }] }),
         links: () => [{ title: 'T', links: [] }],
       },
     });
@@ -219,7 +219,7 @@ describe('GET /api/stream', () => {
 
     const withVps = createApp({
       config: { ...loadConfig({ NODE_ENV: 'test' }), loginPasswordHash: hash }, db, hub, events: store,
-      providers: { vps: () => vps, monitors: () => null, news: () => ({ news: { badminton: [], devweb: [], cyber: [] }, feedErrors: [] }), links: () => [] },
+      providers: { vps: () => vps, monitors: () => null, news: () => ({ news: { devweb: [], cyber: [] }, feedErrors: [] }), links: () => [] },
     });
     const s = (await (await withVps.request('/api/state', { headers: { cookie } })).json()) as DashboardState;
     expect(s.vps?.history).toHaveLength(360);

@@ -4,7 +4,7 @@ import { NEWS_COLUMNS, NewsColumn } from '../components/NewsColumn';
 /** Everything the server keeps per column. */
 const VEILLE_LIMIT = 30;
 
-/** The three news columns at full height; each scrolls inside its panel. */
+/** The two news columns at full height; each scrolls inside its panel. */
 export function VeillePage({ state, now }: { state: DashboardState; now: number }) {
   return (
     <div className="veille-page">
