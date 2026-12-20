@@ -21,6 +21,7 @@ export const newsItems = (category: NewsCategory, count: number, firstAgeMs = HO
   Array.from({ length: count }, (_, i) => ({
     id: `${category}-${i}`, category, source: 'Source', title: `${category} ${i + 1}`,
     link: `https://example.com/${category}/${i}`, publishedAt: NOW - firstAgeMs - i * HOUR,
+    summary: null, imageUrl: null, points: null, comments: null,
   }));
 
 export const baseState = (extra: Partial<DashboardState> = {}): DashboardState => ({

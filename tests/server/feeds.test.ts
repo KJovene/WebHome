@@ -3,12 +3,53 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDb, type Db } from '../../server/db.js';
-import { parseFeed } from '../../server/feeds/parse.js';
+import { parseFeed, toSummary } from '../../server/feeds/parse.js';
 import { FeedPoller, NEWS_PER_CATEGORY, headlineKey, type FeedConfig } from '../../server/feeds/poller.js';
 import { loadFeeds, loadLinks } from '../../server/siteConfig.js';
 
 const fx = (name: string): string =>
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../fixtures/feeds', name), 'utf8');
+
+describe('richer items', () => {
+  const items = parseFeed(fx('rich.xml'), 'devweb', 'Rich');
+  const by = (t: string) => items.find((i) => i.title === t)!;
+
+  it('Smashing: media:content wins over enclosure; summary is plain text', () => {
+    const i = by('Smashing piece');
+    expect(i.imageUrl).toBe('https://archive.smashing.media/img/a.png');
+    expect(i.summary).toBe('Learn about grid étonnant layouts.');
+    expect(i.points).toBeNull();
+  });
+  it('Korben: enclosure image beats content:encoded; double-encoded summary decoded', () => {
+    expect(by('Korben piece').imageUrl).toBe('https://korben.info/img/c.jpg');
+    expect(by('Korben piece').summary).toBe('Court résumé');
+  });
+  it('falls back to the first <img src> of content:encoded, resolved against the link', () => {
+    expect(by('Body image only').imageUrl).toBe('https://korben.info/wp/inline.jpg');
+  });
+  it('accepts a typeless media:content by image extension, ignoring the query string', () => {
+    expect(by('THN piece').imageUrl).toBe('https://blogger.googleusercontent.com/img/d.jpg?w=300');
+  });
+  it('rejects non-image media and javascript:/data: image URLs', () => {
+    expect(by('Video not image').imageUrl).toBeNull();
+    expect(by('Evil image').imageUrl).toBeNull();
+  });
+  it('hnrss: points and comments parsed, summary null', () => {
+    const i = by('HN story');
+    expect([i.points, i.comments, i.summary]).toEqual([312, 107, null]);
+  });
+  it('CERT-FR: summary from a plain-text description', () => {
+    expect(by('CERT-FR avis').summary).toBe('Multiples vulnérabilités dans le noyau Linux');
+    expect(by('CERT-FR avis').imageUrl).toBeNull();
+  });
+  it('toSummary cuts at a word with an ellipsis, decodes entities, never keeps tags', () => {
+    const long = toSummary(`<p>${'mot '.repeat(100)}</p>`)!;
+    expect(long.length).toBeLessThanOrEqual(280);
+    expect(long.endsWith('mot…')).toBe(true);
+    expect(toSummary('caf&eacute;  <i>au</i>\n lait')).toBe('café au lait');
+    expect(toSummary(' <br/> ')).toBeNull();
+  });
+});
 
 describe('parseFeed', () => {
   it('parses RSS 2.0', () => {

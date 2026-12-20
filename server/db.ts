@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS feed_items (
   link TEXT NOT NULL,
   published_at INTEGER,
   fetched_at INTEGER NOT NULL,
+  summary TEXT,
+  image_url TEXT,
+  points INTEGER,
+  comments INTEGER,
+  image_checked INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (feed_url, id)
 );
 CREATE INDEX IF NOT EXISTS idx_feed_items_feed ON feed_items(feed_url, published_at);
@@ -42,6 +47,10 @@ CREATE TABLE IF NOT EXISTS feed_meta (
 );
 `;
 
+const FEED_ITEM_COLUMNS: [string, string][] = [
+  ['summary', 'TEXT'], ['image_url', 'TEXT'], ['points', 'INTEGER'], ['comments', 'INTEGER'], ['image_checked', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
 export function openDb(file: string): Db {
   const db = new Database(file);
   db.pragma('journal_mode = WAL');
@@ -49,5 +58,8 @@ export function openDb(file: string): Db {
   const cols = db.prepare("SELECT name FROM pragma_table_info('feed_items')").all() as { name: string }[];
   if (cols.length > 0 && !cols.some((c) => c.name === 'feed_url')) db.exec('DROP TABLE feed_items');
   db.exec(SCHEMA);
+  // Columns added after the first release: tables created by an older version get them in place.
+  const have = new Set((db.prepare("SELECT name FROM pragma_table_info('feed_items')").all() as { name: string }[]).map((c) => c.name));
+  for (const [name, def] of FEED_ITEM_COLUMNS) if (!have.has(name)) db.exec(`ALTER TABLE feed_items ADD COLUMN ${name} ${def}`);
   return db;
 }

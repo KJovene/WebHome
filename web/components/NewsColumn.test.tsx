@@ -11,7 +11,8 @@ const HOUR = 60 * MIN;
 
 const item = (n: number, extra: Partial<FeedItem> = {}): FeedItem => ({
   id: `id-${n}`, category: 'devweb', source: 'Smashing Magazine', title: `Article ${n}`,
-  link: `https://example.com/${n}`, publishedAt: NOW - n * HOUR, ...extra,
+  link: `https://example.com/${n}`, publishedAt: NOW - n * HOUR,
+  summary: null, imageUrl: null, points: null, comments: null, ...extra,
 });
 
 const items = (count: number, category: FeedItem['category'] = 'devweb') =>

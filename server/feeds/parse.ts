@@ -4,6 +4,8 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { FeedItem, NewsCategory } from '../../shared/types.js';
 
 const MAX_TITLE = 300;
+const MAX_SUMMARY = 280;
+const IMAGE_EXT = /\.(?:jpe?g|png|webp|gif|avif)$/i;
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -39,6 +41,17 @@ export function stripSourceSuffix(title: string, source: string): string {
   return title;
 }
 
+/** Plain text only, never HTML: tags stripped, entities decoded, whitespace collapsed, ≤ 280 chars cut at a word. */
+export function toSummary(htmlOrText: string): string | null {
+  // Same order as cleanTitle: escaped markup (&lt;p&gt;) becomes real markup, is stripped, then double-encoded text is decoded.
+  const t = decodeHTML(decodeHTML(htmlOrText).replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+  if (!t) return null;
+  if (t.length <= MAX_SUMMARY) return t;
+  const head = t.slice(0, MAX_SUMMARY - 1);
+  const at = head.lastIndexOf(' ');
+  return `${(at > 0 ? head.slice(0, at) : head).replace(/[\s,;:.\-–—]+$/, '')}…`;
+}
+
 function text(v: unknown): string {
   if (typeof v === 'string') return v;
   if (Array.isArray(v)) return text(v[0]);
@@ -55,6 +68,57 @@ function safeLink(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Absolute http(s) URL (relative ones resolved against the item link), else null. */
+function safeImageUrl(raw: string, base: string): string | null {
+  const s = decodeHTML(raw.trim());
+  if (!s || s.length > 2000) return null;
+  try {
+    const u = new URL(s, base);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function isImageRef(url: string, type: string, medium: string): boolean {
+  if (type) return /^image\//i.test(type);
+  if (medium) return medium.toLowerCase() === 'image';
+  try {
+    return IMAGE_EXT.test(new URL(url, 'http://x.invalid').pathname);
+  } catch {
+    return false;
+  }
+}
+
+function asList(v: unknown): Record<string, unknown>[] {
+  const list = Array.isArray(v) ? v : v === undefined ? [] : [v];
+  return list.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+}
+
+function findImage(it: Record<string, any>, link: string): string | null {
+  for (const key of ['media:content', 'media:thumbnail', 'enclosure']) {
+    for (const el of asList(it[key])) {
+      const url = text(el['@_url']);
+      if (!url || !isImageRef(url, text(el['@_type']), text(el['@_medium']))) continue;
+      const ok = safeImageUrl(url, link);
+      if (ok) return ok;
+    }
+  }
+  // Last resort: first <img src> of the HTML body (bounded scan; escaped markup is decoded first).
+  for (const html of [it['content:encoded'], it.content, it.description, it.summary]) {
+    const body = decodeHTML(text(html)).slice(0, 200_000);
+    const m = /<img\b[^>]{0,2000}?\bsrc\s*=\s*(?:"([^"]{1,2000})"|'([^']{1,2000})')/i.exec(body);
+    const ok = m ? safeImageUrl(m[1] ?? m[2] ?? '', link) : null;
+    if (ok) return ok;
+  }
+  return null;
+}
+
+function countAfter(label: RegExp, body: string): number | null {
+  const m = label.exec(body);
+  return m ? Number(m[1]) : null;
 }
 
 function pickLink(links: unknown, guid: unknown): string | null {
@@ -107,6 +171,12 @@ export function parseFeed(xml: string, category: NewsCategory, source: string): 
     const title = cleanTitle(text(it.title));
     const link = pickLink(it.link, it.guid);
     if (!title || !link) continue;
+    // hnrss: the description is only links plus « Points: N » and « # Comments: N ».
+    const descRaw = decodeHTML(text(it.description)).slice(0, 200_000);
+    const points = countAfter(/\bPoints:\s*(\d{1,9})/i, descRaw);
+    const comments = countAfter(/#\s*Comments:\s*(\d{1,9})/i, descRaw);
+    const isHn = points !== null || comments !== null;
+    const summary = isHn ? null : toSummary(text(it.description) || text(it.summary) || text(it.content) || text(it['content:encoded']));
     const itemSource = cleanTitle(text(it.source)) || source;
     items.push({
       id: createHash('sha1').update(link).digest('hex'),
@@ -115,6 +185,10 @@ export function parseFeed(xml: string, category: NewsCategory, source: string): 
       title: stripSourceSuffix(title, itemSource),
       link,
       publishedAt: parseDate(it.pubDate, it.published, it.updated, it['dc:date']),
+      summary,
+      imageUrl: findImage(it, link),
+      points,
+      comments,
     });
   }
   return items;

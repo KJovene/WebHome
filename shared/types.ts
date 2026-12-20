@@ -23,7 +23,8 @@ export interface VpsSnapshot { cpuPct: number; memPct: number; diskPct: number; 
 export interface MonitorStatus { name: string; up: boolean; responseMs?: number; certDays?: number }
 export type NewsCategory = 'devweb' | 'cyber';
 export interface FeedItem { id: string; category: NewsCategory; source: string; title: string;
-  link: string; publishedAt: number | null }
+  link: string; publishedAt: number | null;
+  summary: string | null; imageUrl: string | null; points: number | null; comments: number | null }
 /** A configured feed whose last refresh failed, with the column it feeds. */
 export interface FeedError { source: string; category: NewsCategory }
 export interface LinkItem { label: string; url: string; vpn?: boolean; monitor?: string }

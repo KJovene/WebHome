@@ -13,7 +13,8 @@ const CATEGORIES: NewsCategory[] = ['devweb', 'cyber'];
 export const NEWS_PER_CATEGORY = 30;
 
 interface MetaRow { etag: string | null; last_modified: string | null }
-interface ItemRow { id: string; category: NewsCategory; source: string; title: string; link: string; published_at: number | null }
+interface ItemRow { id: string; category: NewsCategory; source: string; title: string; link: string; published_at: number | null;
+  summary: string | null; image_url: string | null; points: number | null; comments: number | null }
 
 /** Reads at most MAX_BODY bytes; rejects early on Content-Length and cancels the stream once over the cap. */
 async function readCapped(res: Response): Promise<string> {
@@ -122,11 +123,15 @@ export class FeedPoller {
     // A date in the future (skewed feed clock) is clamped to the fetch time, and stays at the first
     // clamped value on later refreshes: otherwise it would read « nouveau » and sort first until then.
     const upsert = this.db.prepare(
-      `INSERT INTO feed_items (feed_url, id, category, source, title, link, published_at, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO feed_items (feed_url, id, category, source, title, link, published_at, fetched_at, summary, image_url, points, comments)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(feed_url, id) DO UPDATE SET category = excluded.category, source = excluded.source, title = excluded.title,
          published_at = CASE WHEN ? THEN COALESCE(MIN(feed_items.published_at, excluded.published_at), excluded.published_at)
                              ELSE excluded.published_at END,
-         fetched_at = excluded.fetched_at`,
+         fetched_at = excluded.fetched_at,
+         summary = excluded.summary,
+         image_url = COALESCE(excluded.image_url, feed_items.image_url),
+         points = excluded.points, comments = excluded.comments`,
     );
     const prune = this.db.prepare(
       `DELETE FROM feed_items WHERE feed_url = ? AND id NOT IN (
@@ -135,7 +140,7 @@ export class FeedPoller {
     this.db.transaction(() => {
       for (const i of items) {
         const future = i.publishedAt !== null && i.publishedAt > fetchedAt;
-        upsert.run(feed.url, i.id, i.category, i.source, i.title, i.link, future ? fetchedAt : i.publishedAt, fetchedAt, future ? 1 : 0);
+        upsert.run(feed.url, i.id, i.category, i.source, i.title, i.link, future ? fetchedAt : i.publishedAt, fetchedAt, i.summary, i.imageUrl, i.points, i.comments, future ? 1 : 0);
       }
       prune.run(feed.url, feed.url, KEEP_PER_SOURCE);
       this.db.prepare(
@@ -152,7 +157,7 @@ export class FeedPoller {
   snapshot(perCategory: number): { news: News; feedErrors: FeedError[] } {
     const news: News = { devweb: [], cyber: [] };
     const select = this.db.prepare(
-      `SELECT id, category, source, title, link, published_at FROM feed_items
+      `SELECT id, category, source, title, link, published_at, summary, image_url, points, comments FROM feed_items
        WHERE category = ? AND feed_url IN (SELECT value FROM json_each(?))
        ORDER BY published_at IS NULL, published_at DESC, fetched_at DESC, id`,
     );
@@ -168,7 +173,8 @@ export class FeedPoller {
         if (seenLinks.has(r.link) || seenHeadlines.has(key)) continue;
         seenLinks.add(r.link);
         seenHeadlines.add(key);
-        news[cat].push({ id: r.id, category: r.category, source: r.source, title: r.title, link: r.link, publishedAt: r.published_at });
+        news[cat].push({ id: r.id, category: r.category, source: r.source, title: r.title, link: r.link, publishedAt: r.published_at,
+          summary: r.summary, imageUrl: r.image_url, points: r.points, comments: r.comments });
         if (news[cat].length >= perCategory) break;
       }
     }
