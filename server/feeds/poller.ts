@@ -1,6 +1,8 @@
 import type { Db } from '../db.js';
 import type { FeedError, FeedItem, NewsCategory } from '../../shared/types.js';
 import { parseFeed } from './parse.js';
+import { extractOgImage } from '../media/ogImage.js';
+import { SafeFetchError, safeFetch, type SafeFetch } from '../media/safeFetch.js';
 
 export interface FeedConfig { category: NewsCategory; source: string; url: string }
 type News = Record<NewsCategory, FeedItem[]>;
@@ -8,6 +10,11 @@ type News = Record<NewsCategory, FeedItem[]>;
 const TIMEOUT_MS = 10_000;
 const MAX_BODY = 5_000_000;
 const KEEP_PER_SOURCE = 50;
+/** Article pages read per refresh cycle to find an og:image (spec §7). */
+const DISCOVER_PER_CYCLE = 15;
+const PAGE_MAX_BYTES = 1_000_000;
+const PAGE_TIMEOUT_MS = 5_000;
+const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const CATEGORIES: NewsCategory[] = ['devweb', 'cyber'];
 /** Titles served per column: the veille page shows them all, the overview its first 8 or 14. */
 export const NEWS_PER_CATEGORY = 30;
@@ -64,6 +71,8 @@ export class FeedPoller {
     private readonly feeds: FeedConfig[],
     private readonly fetchFn: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
+    /** Fetcher for article pages (image discovery); SSRF-safe by default. */
+    private readonly pageFetch: SafeFetch = safeFetch,
   ) {
     this.configured = JSON.stringify([...new Set(feeds.map((f) => f.url))]);
     this.reconcile();
@@ -97,6 +106,46 @@ export class FeedPoller {
           console.error('[feeds:db]', dbErr);
         }
         console.error(`[feeds] ${feed.source}: ${msg}`);
+      }
+    }
+    await this.discoverImages();
+  }
+
+  /**
+   * Looks for the preview image (og:image…) of the newest items that have none, one article page at
+   * a time. Each item is checked once, whatever the outcome. Never throws.
+   */
+  async discoverImages(limit = DISCOVER_PER_CYCLE): Promise<void> {
+    let rows: { id: string; link: string }[];
+    let mark: { run(image: string | null, id: string): unknown };
+    try {
+      // One id is one link (sha1): a link listed by two feeds is fetched once and marked in both.
+      rows = this.db.prepare(
+        `SELECT id, link, MAX(COALESCE(published_at, fetched_at)) AS t FROM feed_items
+         WHERE image_url IS NULL AND image_checked = 0 AND feed_url IN (SELECT value FROM json_each(?))
+         GROUP BY id ORDER BY t DESC, id LIMIT ?`,
+      ).all(this.configured, limit) as { id: string; link: string }[];
+      mark = this.db.prepare('UPDATE feed_items SET image_url = COALESCE(image_url, ?), image_checked = 1 WHERE id = ?');
+    } catch (err) {
+      console.error('[media:discover:db]', err instanceof Error ? err.message : err);
+      return;
+    }
+    for (const { id, link } of rows) {
+      let image: string | null = null;
+      try {
+        const res = await this.pageFetch(link, {
+          maxBytes: PAGE_MAX_BYTES, timeoutMs: PAGE_TIMEOUT_MS, accept: 'text/html, application/xhtml+xml;q=0.9',
+        });
+        const type = (res.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+        if (HTML_TYPES.has(type)) image = extractOgImage(res.body.toString('utf8'), res.finalUrl);
+      } catch (err) {
+        const why = err instanceof SafeFetchError ? err.code : err instanceof Error ? err.message.slice(0, 200) : 'error';
+        console.error(`[media:discover] ${id}: ${why}`);
+      }
+      try {
+        mark.run(image, id);
+      } catch (err) {
+        console.error('[media:discover:db]', err instanceof Error ? err.message : err);
       }
     }
   }

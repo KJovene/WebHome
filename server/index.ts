@@ -12,6 +12,7 @@ import { openDb } from './db.js';
 import { every } from './jobs.js';
 import { FeedPoller, NEWS_PER_CATEGORY } from './feeds/poller.js';
 import { KumaPoller } from './kuma/metrics.js';
+import { MediaStore } from './media/store.js';
 import { loadFeeds, loadLinks } from './siteConfig.js';
 import { isDeepStrictEqual } from 'node:util';
 import { defaultProviders } from './stream.js';
@@ -22,6 +23,7 @@ const EVENT_RETENTION_MS = 48 * HOUR_MS;
 const VPS_INTERVAL_MS = 10_000;
 const KUMA_INTERVAL_MS = 30_000;
 const FEEDS_INTERVAL_MS = 15 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
 
 const config = loadConfig(process.env);
 mkdirSync(config.dataDir, { recursive: true });
@@ -38,10 +40,11 @@ const limiter = new LoginLimiter();
 const sampler = new VpsSampler({ diskPath: config.dataDir });
 const kuma = new KumaPoller(config.kumaUrl, config.kumaApiKey);
 const feeds = new FeedPoller(db, feedConfigs);
+const media = new MediaStore(join(config.dataDir, 'media'));
 // dist/server/index.js -> dist/web (Vite output). In dev, Vite serves the front on :5173.
 const webRoot = config.production ? fileURLToPath(new URL('../web', import.meta.url)) : undefined;
 const app = createApp({
-  config, db, hub, events, sessions, limiter, webRoot,
+  config, db, hub, events, sessions, limiter, webRoot, media,
   providers: {
     ...defaultProviders,
     vps: () => sampler.latest(),
@@ -87,7 +90,11 @@ try { purge(); } catch (err) { console.error('[boot:purge]', err); }
 void sampleVps();
 void pollKuma();
 void refreshFeeds().catch((err) => console.error('[boot:feeds]', err)); // non-blocking: the server listens before the first refresh ends
-const jobs = [every(HOUR_MS, 'purge', purge), every(VPS_INTERVAL_MS, 'vps', sampleVps), every(KUMA_INTERVAL_MS, 'kuma', pollKuma), every(FEEDS_INTERVAL_MS, 'feeds', refreshFeeds)];
+void media.purge(); // cached article images older than 7 days (never throws)
+const jobs = [
+  every(HOUR_MS, 'purge', purge), every(VPS_INTERVAL_MS, 'vps', sampleVps), every(KUMA_INTERVAL_MS, 'kuma', pollKuma),
+  every(FEEDS_INTERVAL_MS, 'feeds', refreshFeeds), every(DAY_MS, 'media', () => media.purge()),
+];
 
 const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(`WebHome listening on :${info.port}`);

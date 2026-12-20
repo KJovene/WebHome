@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type { Config } from './config.js';
@@ -11,6 +11,8 @@ import { EventStore } from './agents/store.js';
 import { Hub } from './agents/hub.js';
 import { createEventRoutes } from './agents/routes.js';
 import { createStreamRoutes, defaultProviders, type StateProviders } from './stream.js';
+import { MEDIA_PATH_PREFIX, createMediaRoutes } from './media/routes.js';
+import { MediaStore } from './media/store.js';
 
 export interface AppDeps {
   config: Config;
@@ -27,6 +29,8 @@ export interface AppDeps {
   providers?: StateProviders;
   /** Built front (Vite output) to serve with an SPA fallback; omitted in dev, where Vite serves it. */
   webRoot?: string;
+  /** Article image relay; created on DATA_DIR/media when omitted. index.ts passes its own to purge it. */
+  media?: MediaStore;
 }
 
 const CSP =
@@ -54,14 +58,14 @@ export function createApp(deps: AppDeps): Hono {
 
   app.use('*', async (c, next) => {
     await next();
-    c.res.headers.set('Content-Security-Policy', CSP);
+    if (!isMediaHit(c)) c.res.headers.set('Content-Security-Policy', CSP);
   });
   app.use('*', securityHeaders);
   // API answers carry prompts, paths, commands and VPS data: never kept by the browser or a proxy
-  // (spec §6.1, « Ordinateur partagé »).
+  // (spec §6.1, « Ordinateur partagé »). Only a served article image keeps its own (private) cache.
   app.use('/api/*', async (c, next) => {
     await next();
-    c.res.headers.set('Cache-Control', 'no-store');
+    if (!isMediaHit(c)) c.res.headers.set('Cache-Control', 'no-store');
   });
   app.notFound((c) => (isApi(c.req.path) ? c.json({ error: 'not_found' }, 404) : c.text('404 Not Found', 404)));
 
@@ -77,6 +81,9 @@ export function createApp(deps: AppDeps): Hono {
   app.route('/api', createStreamRoutes({
     events, hub, providers: deps.providers ?? defaultProviders, requireSession: auth.requireSession, sessions: auth.sessions,
   }));
+  app.route('/api', createMediaRoutes({
+    db: deps.db, media: deps.media ?? new MediaStore(join(deps.config.dataDir, 'media')), requireSession: auth.requireSession,
+  }));
   // Later tasks mount route modules here and guard them with auth.requireSession.
 
   if (deps.webRoot) mountWeb(app, deps.webRoot);
@@ -85,6 +92,8 @@ export function createApp(deps: AppDeps): Hono {
 }
 
 const isApi = (path: string) => path === '/api' || path.startsWith('/api/');
+/** A successful /api/media/:id answer: it sets its own Cache-Control and CSP (media/routes.ts). */
+const isMediaHit = (c: Context) => c.req.path.startsWith(MEDIA_PATH_PREFIX) && c.res.status === 200;
 
 /**
  * Public static front: the HTML shell and bundles hold no data (everything comes from /api,

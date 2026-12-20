@@ -7,6 +7,12 @@ import { cleanTitle, parseFeed, toSummary } from '../../server/feeds/parse.js';
 import { FeedPoller, NEWS_PER_CATEGORY, headlineKey, type FeedConfig } from '../../server/feeds/poller.js';
 import { loadFeeds, loadLinks } from '../../server/siteConfig.js';
 
+// refreshAll() ends with article-page image discovery: these tests must never reach the network.
+vi.mock('../../server/media/safeFetch.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../server/media/safeFetch.js')>()),
+  safeFetch: vi.fn(async (url: string) => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: Buffer.alloc(0), finalUrl: url })),
+}));
+
 const fx = (name: string): string =>
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../fixtures/feeds', name), 'utf8');
 
