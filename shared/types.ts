@@ -25,6 +25,19 @@ export type NewsCategory = 'devweb' | 'cyber';
 export interface FeedItem { id: string; category: NewsCategory; source: string; title: string;
   link: string; publishedAt: number | null;
   summary: string | null; imageUrl: string | null; points: number | null; comments: number | null }
+export type NewsTagTone = 'red' | 'orange' | 'blue' | 'green' | 'grey';
+export interface NewsTag { label: string; tone: NewsTagTone }
+/** One story of a column: its items from every feed of the category, grouped (server/feeds/importance.ts). */
+export interface NewsTopic {
+  id: string;                 // representative (oldest) item id
+  category: NewsCategory;
+  title: string; link: string; source: string;
+  otherSources: string[];     // distinct outlets besides `source`, display names
+  summary: string | null;
+  image: string | null;       // '/api/media/<itemId>' or null
+  publishedAt: number;        // newest member time (published_at ?? fetched_at)
+  tags: NewsTag[]; score: number; important: boolean;
+}
 /** A configured feed whose last refresh failed, with the column it feeds. */
 export interface FeedError { source: string; category: NewsCategory }
 export interface LinkItem { label: string; url: string; vpn?: boolean; monitor?: string }
