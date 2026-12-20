@@ -5,6 +5,7 @@ import type { FeedItem, NewsCategory } from '../../shared/types.js';
 
 const MAX_TITLE = 300;
 const MAX_SUMMARY = 280;
+const MAX_COUNT = 100_000;
 const IMAGE_EXT = /\.(?:jpe?g|png|webp|gif|avif)$/i;
 
 const parser = new XMLParser({
@@ -19,10 +20,15 @@ const parser = new XMLParser({
   isArray: (name) => name === 'item' || name === 'entry' || name === 'link',
 });
 
+/** Linear tag removal: each `<` scans at most 2000 chars, so hostile input of bare `<` cannot go quadratic. Callers pre-slice. */
+function stripTags(s: string): string {
+  return s.replace(/<[^<>]{0,2000}>/g, ' ');
+}
+
 /** Plain text only: tags removed first, then entities decoded; nothing here is ever rendered as HTML. */
 export function cleanTitle(raw: string): string {
   // Decode once (escaped markup becomes real markup), strip it, decode again for double-encoded text.
-  const text = decodeHTML(decodeHTML(raw).replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = decodeHTML(stripTags(decodeHTML(raw.slice(0, 2_000)))).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   return text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text;
 }
 
@@ -44,10 +50,11 @@ export function stripSourceSuffix(title: string, source: string): string {
 /** Plain text only, never HTML: tags stripped, entities decoded, whitespace collapsed, ≤ 280 chars cut at a word. */
 export function toSummary(htmlOrText: string): string | null {
   // Same order as cleanTitle: escaped markup (&lt;p&gt;) becomes real markup, is stripped, then double-encoded text is decoded.
-  const t = decodeHTML(decodeHTML(htmlOrText).replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+  const t = decodeHTML(stripTags(decodeHTML(htmlOrText.slice(0, 8_000)))).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
   if (!t) return null;
   if (t.length <= MAX_SUMMARY) return t;
-  const head = t.slice(0, MAX_SUMMARY - 1);
+  let head = t.slice(0, MAX_SUMMARY - 1);
+  if (/[\ud800-\udbff]$/.test(head)) head = head.slice(0, -1); // never split a surrogate pair
   const at = head.lastIndexOf(' ');
   return `${(at > 0 ? head.slice(0, at) : head).replace(/[\s,;:.\-–—]+$/, '')}…`;
 }
@@ -108,12 +115,24 @@ function findImage(it: Record<string, any>, link: string): string | null {
   }
   // Last resort: first <img src> of the HTML body (bounded scan; escaped markup is decoded first).
   for (const html of [it['content:encoded'], it.content, it.description, it.summary]) {
-    const body = decodeHTML(text(html)).slice(0, 200_000);
-    const m = /<img\b[^>]{0,2000}?\bsrc\s*=\s*(?:"([^"]{1,2000})"|'([^']{1,2000})')/i.exec(body);
-    const ok = m ? safeImageUrl(m[1] ?? m[2] ?? '', link) : null;
-    if (ok) return ok;
+    const body = decodeHTML(text(html).slice(0, 50_000));
+    const lower = body.toLowerCase();
+    // Bounded: at most 20 `<img` tags tried, each matched against a short slice.
+    for (let at = lower.indexOf('<img'), tries = 0; at !== -1 && tries < 20; at = lower.indexOf('<img', at + 4), tries++) {
+      const m = /^<img\b[^>]{0,2000}?\bsrc\s*=\s*(?:"([^"]{1,2000})"|'([^']{1,2000})')/i.exec(body.slice(at, at + 4_100));
+      const ok = m ? safeImageUrl(m[1] ?? m[2] ?? '', link) : null;
+      if (ok) return ok;
+    }
   }
   return null;
+}
+
+function isHnHost(url: string): boolean {
+  try {
+    return new URL(url.trim()).hostname === 'news.ycombinator.com';
+  } catch {
+    return false;
+  }
 }
 
 function countAfter(label: RegExp, body: string): number | null {
@@ -172,10 +191,13 @@ export function parseFeed(xml: string, category: NewsCategory, source: string): 
     const link = pickLink(it.link, it.guid);
     if (!title || !link) continue;
     // hnrss: the description is only links plus « Points: N » and « # Comments: N ».
-    const descRaw = decodeHTML(text(it.description)).slice(0, 200_000);
-    const points = countAfter(/\bPoints:\s*(\d{1,9})/i, descRaw);
-    const comments = countAfter(/#\s*Comments:\s*(\d{1,9})/i, descRaw);
-    const isHn = points !== null || comments !== null;
+    // Only trusted as HN when both labels are present and the item points at news.ycombinator.com.
+    const descRaw = decodeHTML(text(it.description).slice(0, 20_000));
+    const rawPoints = countAfter(/<p>\s*Points:\s*(\d{1,9})\s*<\/p>/i, descRaw);
+    const rawComments = countAfter(/<p>\s*#\s*Comments:\s*(\d{1,9})\s*<\/p>/i, descRaw);
+    const isHn = rawPoints !== null && rawComments !== null && [it.comments, it.guid, link].some((u) => isHnHost(text(u)));
+    const points = isHn ? Math.min(rawPoints, MAX_COUNT) : null;
+    const comments = isHn ? Math.min(rawComments, MAX_COUNT) : null;
     const summary = isHn ? null : toSummary(text(it.description) || text(it.summary) || text(it.content) || text(it['content:encoded']));
     const itemSource = cleanTitle(text(it.source)) || source;
     items.push({

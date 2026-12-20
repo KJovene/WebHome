@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDb, type Db } from '../../server/db.js';
-import { parseFeed, toSummary } from '../../server/feeds/parse.js';
+import { cleanTitle, parseFeed, toSummary } from '../../server/feeds/parse.js';
 import { FeedPoller, NEWS_PER_CATEGORY, headlineKey, type FeedConfig } from '../../server/feeds/poller.js';
 import { loadFeeds, loadLinks } from '../../server/siteConfig.js';
 
@@ -41,6 +41,30 @@ describe('richer items', () => {
   it('CERT-FR: summary from a plain-text description', () => {
     expect(by('CERT-FR avis').summary).toBe('Multiples vulnérabilités dans le noyau Linux');
     expect(by('CERT-FR avis').imageUrl).toBeNull();
+  });
+  it('does not treat "Key Points: 5" in a normal article as HN points', () => {
+    const xml = '<rss><channel><item><title>T</title><link>https://e.com/k</link><description>Key Points: 5 and more</description></item></channel></rss>';
+    const i = parseFeed(xml, 'devweb', 'S')[0]!;
+    expect([i.points, i.comments, i.summary]).toEqual([null, null, 'Key Points: 5 and more']);
+  });
+  it('requires the HN host and caps counts', () => {
+    const d = '<description><![CDATA[<p>Points: 999999999</p><p># Comments: 3</p>]]></description>';
+    const off = parseFeed(`<rss><channel><item><title>T</title><link>https://e.com/h</link>${d}</item></channel></rss>`, 'devweb', 'S')[0]!;
+    expect(off.points).toBeNull();
+    const on = parseFeed(`<rss><channel><item><title>T</title><link>https://e.com/h</link><comments>https://news.ycombinator.com/item?id=2</comments>${d}</item></channel></rss>`, 'devweb', 'S')[0]!;
+    expect([on.points, on.comments]).toEqual([100_000, 3]);
+  });
+  it('hostile input stays fast', () => {
+    const time = (f: () => unknown) => { const t = performance.now(); f(); return performance.now() - t; };
+    expect(time(() => toSummary('<'.repeat(200_000)))).toBeLessThan(200);
+    expect(time(() => cleanTitle('<'.repeat(200_000)))).toBeLessThan(200);
+    const xml = `<rss><channel><item><title>T</title><link>https://e.com/i</link><description><![CDATA[${'<img '.repeat(400_000)}]]></description></item></channel></rss>`;
+    expect(time(() => parseFeed(xml, 'devweb', 'S'))).toBeLessThan(300);
+  });
+  it('toSummary never leaves a lone surrogate', () => {
+    const s = toSummary('😀'.repeat(300))!;
+    expect(s.endsWith('…')).toBe(true);
+    expect(/[\ud800-\udbff]…$/.test(s)).toBe(false);
   });
   it('toSummary cuts at a word with an ellipsis, decodes entities, never keeps tags', () => {
     const long = toSummary(`<p>${'mot '.repeat(100)}</p>`)!;
