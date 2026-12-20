@@ -1,3 +1,6 @@
+import { isIP } from 'node:net';
+import { createDenyList } from './media/safeFetch.js';
+
 export interface Config {
   sessionSecret: string;
   loginPasswordHash: string;
@@ -11,6 +14,11 @@ export interface Config {
    */
   allowedOrigins: string[];
   dataDir: string;
+  /**
+   * Never fetched from feed-supplied URLs (media/safeFetch.ts deny list): the PUBLIC_URL parent
+   * domain as `*.domain` (the VPS's own services), then the FETCH_DENY entries.
+   */
+  fetchDeny: string[];
   port: number;
   production: boolean;
 }
@@ -60,6 +68,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new Error('Invalid PUBLIC_URL: must be an absolute URL such as https://hub.example.fr');
   }
   if (publicOrigin === 'null') throw new Error('Invalid PUBLIC_URL: must be an http(s) URL');
+  const fetchDeny = [...ownDomain(new URL(publicUrl).hostname), ...(env.FETCH_DENY ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)];
+  createDenyList(fetchDeny); // fail fast on a malformed FETCH_DENY entry
   const allowedOrigins = production
     ? [publicOrigin]
     : [...new Set([publicOrigin, `http://localhost:${port}`, VITE_DEV_ORIGIN])];
@@ -73,7 +83,20 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     kumaUrl: env.KUMA_URL || undefined,
     kumaApiKey: env.KUMA_API_KEY || undefined,
     dataDir: env.DATA_DIR || '/app/data',
+    fetchDeny,
     port,
     production,
   };
+}
+
+/**
+ * The registrable-looking parent of the site's host (hub.kevinjovene.fr → kevinjovene.fr; a
+ * two-label host as is), as a deny pattern. None for IPs and single-label hosts (localhost, dev).
+ */
+function ownDomain(hostname: string): string[] {
+  const host = hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  if (isIP(host)) return [];
+  const labels = host.split('.');
+  if (labels.length < 2) return [];
+  return [`*.${(labels.length > 2 ? labels.slice(1) : labels).join('.')}`];
 }

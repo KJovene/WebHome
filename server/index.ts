@@ -13,6 +13,7 @@ import { every } from './jobs.js';
 import { FeedPoller, NEWS_PER_CATEGORY } from './feeds/poller.js';
 import { KumaPoller } from './kuma/metrics.js';
 import { MediaStore } from './media/store.js';
+import { createDenyList, fetcherWithDeny } from './media/safeFetch.js';
 import { loadFeeds, loadLinks } from './siteConfig.js';
 import { isDeepStrictEqual } from 'node:util';
 import { defaultProviders } from './stream.js';
@@ -39,8 +40,10 @@ const limiter = new LoginLimiter();
 
 const sampler = new VpsSampler({ diskPath: config.dataDir });
 const kuma = new KumaPoller(config.kumaUrl, config.kumaApiKey);
-const feeds = new FeedPoller(db, feedConfigs);
-const media = new MediaStore(join(config.dataDir, 'media'));
+// Feed-supplied URLs (article pages, images) never reach the VPS's own hosts (PUBLIC_URL domain, FETCH_DENY).
+const outbound = fetcherWithDeny(createDenyList(config.fetchDeny));
+const feeds = new FeedPoller(db, feedConfigs, fetch, Date.now, outbound);
+const media = new MediaStore(join(config.dataDir, 'media'), outbound);
 // dist/server/index.js -> dist/web (Vite output). In dev, Vite serves the front on :5173.
 const webRoot = config.production ? fileURLToPath(new URL('../web', import.meta.url)) : undefined;
 const app = createApp({
@@ -79,11 +82,18 @@ async function pollKuma(): Promise<void> {
   if (!isDeepStrictEqual(before, monitors)) hub.publish({ type: 'monitors', monitors });
 }
 
+/** Publishes the news once the feeds are read, then again once image discovery (up to ~75 s) is done. */
 async function refreshFeeds(): Promise<void> {
-  const before = feeds.snapshot(NEWS_PER_CATEGORY);
-  await feeds.refreshAll();
-  const after = feeds.snapshot(NEWS_PER_CATEGORY);
-  if (!isDeepStrictEqual(before, after)) hub.publish({ type: 'news', ...after });
+  let last = feeds.snapshot(NEWS_PER_CATEGORY);
+  const publishIfChanged = (): void => {
+    const now = feeds.snapshot(NEWS_PER_CATEGORY);
+    if (!isDeepStrictEqual(last, now)) hub.publish({ type: 'news', ...now });
+    last = now;
+  };
+  await feeds.refreshSources();
+  publishIfChanged();
+  await feeds.discoverImages();
+  publishIfChanged();
 }
 
 try { purge(); } catch (err) { console.error('[boot:purge]', err); }

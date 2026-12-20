@@ -2,7 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { SafeFetchError, isPublicAddress, safeFetch, type SafeFetchOptions } from '../../server/media/safeFetch.js';
+import { MAX_CONCURRENT_FETCHES, SafeFetchError, createDenyList, fetcherWithDeny, isPublicAddress, safeFetch, type SafeFetchOptions } from '../../server/media/safeFetch.js';
 
 /** Local test server on 127.0.0.1: records every request it receives. */
 let server: http.Server;
@@ -24,7 +24,7 @@ afterAll(async () => {
   server.closeAllConnections();
   await new Promise<void>((r) => server.close(() => r()));
 });
-afterEach(() => { received.length = 0; routes.clear(); vi.restoreAllMocks(); });
+afterEach(() => { received.length = 0; routes.clear(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 const noLookup = vi.fn(async (host: string): Promise<string[]> => { throw new Error(`unexpected lookup ${host}`); });
 const base: SafeFetchOptions = { maxBytes: 1_000_000, timeoutMs: 2_000, accept: 'text/html', lookup: noLookup };
@@ -54,11 +54,13 @@ describe('isPublicAddress', () => {
     '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:10.0.0.1', '::ffff:a9fe:a9fe', '::ffff:192.168.0.1', '::ffff:0:0',
     '::127.0.0.1', '::7f00:1', '::10.0.0.1', '0:0:0:0:0:ffff:127.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::1',
     'not-an-ip', '', '127.1', '2130706433',
+    // IPv4-translated, local-use NAT64, site-local, Teredo: never fetched.
+    '::ffff:0:8.8.8.8', '::ffff:0:808:808', '64:ff9b:1::808:808', 'fec0::1', 'feff::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2001::1',
   ])('%s is not public', (ip) => {
     expect(isPublicAddress(ip)).toBe(false);
   });
 
-  it.each(['8.8.8.8', '93.184.216.34', '1.1.1.1', '100.128.0.1', '172.32.0.1', '192.169.0.1', '2606:4700:4700::1111', '2a00:1450:4007::64', '::ffff:8.8.8.8'])(
+  it.each(['8.8.8.8', '93.184.216.34', '1.1.1.1', '100.128.0.1', '172.32.0.1', '192.169.0.1', '2606:4700:4700::1111', '2a00:1450:4007::64', '::ffff:8.8.8.8', '2001:4860:4860::8888', '64:ff9b::808:808'])(
     '%s is public', (ip) => {
       expect(isPublicAddress(ip)).toBe(true);
     },
@@ -196,6 +198,63 @@ describe('safeFetch end to end (local server allowed by a test-only policy)', ()
     expect(received).toHaveLength(1);
   });
 
+  it('refuses a 2-hop chain whose second hop is private', async () => {
+    routes.set('/h1', (_q, res) => { res.writeHead(302, { location: '/h2' }).end(); });
+    routes.set('/h2', (_q, res) => { res.writeHead(301, { location: 'http://10.0.0.5/' }).end(); });
+    expect(await codeOf(safeFetch(`http://news.test:${port}/h1`, opts()))).toBe('private');
+    expect(received.map((q) => q.url)).toEqual(['/h1', '/h2']);
+  });
+
+  it('refuses a redirect to a denied host (the VPS own services)', async () => {
+    routes.set('/vps', (_q, res) => { res.writeHead(302, { location: 'https://coolify.kevinjovene.fr/api/v1/servers' }).end(); });
+    const lookup = vi.fn(async (host: string) => (host === 'news.test' ? ['127.0.0.1'] : ['93.184.216.34']));
+    const deny = createDenyList(['*.kevinjovene.fr']);
+    expect(await codeOf(safeFetch(`http://news.test:${port}/vps`, opts({ lookup, deny })))).toBe('denied');
+    expect(received).toHaveLength(1);
+    expect(lookup.mock.calls.map((c) => c[0])).toEqual(['news.test']);
+  });
+
+  it(`never runs more than ${MAX_CONCURRENT_FETCHES} fetches at once`, async () => {
+    expect(MAX_CONCURRENT_FETCHES).toBe(4);
+    const held: http.ServerResponse[] = [];
+    let active = 0;
+    let peak = 0;
+    routes.set('/hold', (_q, res) => {
+      active++;
+      peak = Math.max(peak, active);
+      res.on('close', () => { active--; });
+      held.push(res);
+    });
+    const all = Promise.all(Array.from({ length: 7 }, () => safeFetch(`http://news.test:${port}/hold`, opts())));
+    await vi.waitFor(() => expect(received).toHaveLength(4));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(received).toHaveLength(4);
+    const ender = setInterval(() => { for (const r of held.splice(0)) r.end('ok'); }, 10);
+    try {
+      const results = await all;
+      expect(results.map((r) => r.body.toString())).toEqual(Array(7).fill('ok'));
+    } finally {
+      clearInterval(ender);
+    }
+    expect(received).toHaveLength(7);
+    expect(peak).toBe(4);
+  });
+
+  it('a slot freed by a failure is reused (refusals never hold one)', async () => {
+    for (let i = 0; i < 10; i++) await codeOf(safeFetch('http://10.0.0.1/', base));
+    routes.set('/page', (_q, res) => { res.writeHead(200).end('ok'); });
+    expect((await safeFetch(`http://news.test:${port}/page`, opts())).body.toString()).toBe('ok');
+  });
+
+  it('the test policy is ignored outside NODE_ENV=test', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    routes.set('/page', (_q, res) => { res.writeHead(200).end('ok'); });
+    expect(await codeOf(safeFetch(`http://news.test:${port}/page`, opts()))).toBe('port');
+    const everything = { allowAddress: () => true, allowPort: () => true };
+    expect(await codeOf(safeFetch('http://127.0.0.1/', opts({ policy: everything })))).toBe('private');
+    expect(received).toHaveLength(0);
+  });
+
   it('refuses a redirect without Location', async () => {
     routes.set('/noloc', (_q, res) => { res.writeHead(302).end(); });
     expect(await codeOf(safeFetch(`http://news.test:${port}/noloc`, opts()))).toBe('http');
@@ -279,5 +338,50 @@ describe('safeFetch connects only to the vetted address', () => {
     const all = vi.fn();
     fn('attacker-rebind.example', { all: true }, all);
     expect(all).toHaveBeenCalledWith(null, [{ address: '93.184.216.34', family: 4 }]);
+  });
+});
+
+describe('deny list (the VPS own hosts and addresses)', () => {
+  const deny = createDenyList(['*.kevinjovene.fr', 'evil.example', '51.91.206.163', '2001:41d0:304:300::3a66']);
+
+  it.each([
+    'https://coolify.kevinjovene.fr/', 'https://n8n.kevinjovene.fr/webhook/x', 'http://status.kevinjovene.fr/', 'https://kevinjovene.fr/',
+    'https://COOLIFY.KevinJovene.fr./', 'https://a.b.kevinjovene.fr/', 'http://evil.example/',
+  ])('refuses %s before DNS', async (url) => {
+    const lookup = vi.fn(async () => ['93.184.216.34']);
+    const httpSpy = vi.spyOn(http, 'request');
+    const httpsSpy = vi.spyOn(https, 'request');
+    expect(await codeOf(safeFetch(url, { ...base, lookup, deny }))).toBe('denied');
+    expect(lookup).not.toHaveBeenCalled();
+    expect(httpSpy).not.toHaveBeenCalled();
+    expect(httpsSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an IPv4 literal', 'http://51.91.206.163/', null],
+    ['an IPv6 literal, other spelling', 'http://[2001:41d0:304:300:0:0:0:3a66]/', null],
+    ['a mapped IPv4 literal', 'http://[::ffff:51.91.206.163]/', null],
+    ['a hostname resolving to the VPS IPv4', 'https://innocent.example/', ['51.91.206.163']],
+    ['a hostname with the VPS IPv6 among others', 'https://innocent.example/', ['93.184.216.34', '2001:41d0:304:300::3a66']],
+  ])('refuses %s', async (_n, url, resolved) => {
+    const httpsSpy = vi.spyOn(https, 'request');
+    const httpSpy = vi.spyOn(http, 'request');
+    expect(await codeOf(safeFetch(url, { ...base, lookup: async () => resolved ?? [], deny }))).toBe('denied');
+    expect(httpSpy).not.toHaveBeenCalled();
+    expect(httpsSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(['https://notkevinjovene.fr/', 'https://kevinjovene.fr.evil.example/', 'http://sub.evil.example/'])('does not over-match %s', async (url) => {
+    // Not denied: the request goes on (and is stopped here by a private resolution instead).
+    expect(await codeOf(safeFetch(url, { ...base, lookup: async () => ['10.0.0.1'], deny }))).toBe('private');
+  });
+
+  it('fetcherWithDeny applies the list to every call', async () => {
+    const fetcher = fetcherWithDeny(deny);
+    expect(await codeOf(fetcher('https://coolify.kevinjovene.fr/', base))).toBe('denied');
+  });
+
+  it.each(['http://x', '*.', '*', 'a b', 'foo/bar', ''])('createDenyList rejects the malformed entry %j', (entry) => {
+    expect(() => createDenyList([entry])).toThrow(/FETCH_DENY/);
   });
 });

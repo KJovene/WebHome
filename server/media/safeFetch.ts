@@ -1,4 +1,4 @@
-import { lookup as dnsLookup } from 'node:dns/promises';
+import { resolve4, resolve6 } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
@@ -8,9 +8,12 @@ import { BlockList, isIP } from 'node:net';
  * the VPS's own network (spec §7): http(s) on ports 80/443 only, DNS resolved here and every
  * non-public address refused, the connection made to that vetted address (no second resolution,
  * so no DNS rebinding), redirects followed by hand and re-vetted, size and total time capped.
+ * The VPS's own hosts and addresses (deny list, from PUBLIC_URL and FETCH_DENY) are refused too:
+ * its VPN-only services admit the address containers appear as when they call public hostnames.
+ * At most MAX_CONCURRENT_FETCHES run at once, whoever the caller.
  */
 
-export type SafeFetchCode = 'scheme' | 'port' | 'private' | 'redirects' | 'too_large' | 'timeout' | 'http';
+export type SafeFetchCode = 'scheme' | 'port' | 'private' | 'denied' | 'redirects' | 'too_large' | 'timeout' | 'http';
 
 export class SafeFetchError extends Error {
   constructor(readonly code: SafeFetchCode, message: string) {
@@ -30,7 +33,7 @@ export interface SafeFetchResponse {
   finalUrl: string;
 }
 
-/** TESTS ONLY: lets a test reach its local server. Production never passes one. */
+/** TESTS ONLY: lets a test reach its local server. Ignored unless NODE_ENV is 'test'. */
 export interface AddressPolicy {
   allowAddress: (ip: string) => boolean;
   /** `URL.port`: '' for the scheme's default port. */
@@ -41,15 +44,19 @@ export interface SafeFetchOptions {
   maxBytes: number;
   timeoutMs: number;
   accept: string;
-  /** DNS resolution (all addresses of a host); defaults to the system resolver. */
+  /** DNS resolution (all addresses of a host); defaults to A then AAAA queries (c-ares, off the libuv threadpool). */
   lookup?: (host: string) => Promise<string[]>;
-  /** TESTS ONLY, see AddressPolicy. Defaults to the production rules. */
+  /** Hosts and addresses refused on every hop (see createDenyList / fetcherWithDeny). */
+  deny?: DenyList;
+  /** TESTS ONLY, see AddressPolicy. Ignored outside NODE_ENV=test. */
   policy?: AddressPolicy;
 }
 
 export type SafeFetch = (url: string, opts: SafeFetchOptions) => Promise<SafeFetchResponse>;
 
 const MAX_REDIRECTS = 3;
+/** Outbound fetches in flight at once, across the image relay and article-page discovery. */
+export const MAX_CONCURRENT_FETCHES = 4;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const USER_AGENT = 'Mozilla/5.0 (compatible; WebHome/1.0; +link preview)';
 
@@ -61,6 +68,8 @@ for (const [net, prefix] of [
 ] as const) blocked.addSubnet(net, prefix, 'ipv4');
 for (const [net, prefix] of [
   ['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001:db8::', 32], ['100::', 64],
+  // IPv4-translated, local-use NAT64, site-local (deprecated), Teredo.
+  ['::ffff:0:0:0', 96], ['64:ff9b:1::', 48], ['fec0::', 10], ['2001::', 32],
 ] as const) blocked.addSubnet(net, prefix, 'ipv6');
 
 /** The 16 bytes of an IPv6 address (already validated by isIP), embedded dotted IPv4 included. */
@@ -108,8 +117,74 @@ const DEFAULT_POLICY: AddressPolicy = {
   allowPort: (port) => port === '' || port === '80' || port === '443',
 };
 
-const systemLookup = async (host: string): Promise<string[]> =>
-  (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address);
+/** A records first (the address connected to is the first one), then AAAA. */
+async function systemLookup(host: string): Promise<string[]> {
+  const [a, aaaa] = await Promise.allSettled([resolve4(host), resolve6(host)]);
+  const all = [...(a.status === 'fulfilled' ? a.value : []), ...(aaaa.status === 'fulfilled' ? aaaa.value : [])];
+  if (all.length === 0 && a.status === 'rejected') throw a.reason;
+  return all;
+}
+
+/** Hosts (exact, or a domain and all its subdomains) and IP addresses never fetched. */
+export interface DenyList {
+  host(hostname: string): boolean;
+  address(ip: string): boolean;
+}
+
+const HOST_PATTERN = /^(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*$/;
+
+/**
+ * Entries: `host.example` (exactly), `*.example.fr` (example.fr and every subdomain), or an IP
+ * literal (also matched inside IPv4-mapped/NAT64… IPv6). Throws on a malformed entry.
+ */
+export function createDenyList(entries: string[]): DenyList {
+  const exact = new Set<string>();
+  const suffixes: string[] = [];
+  const ips = new BlockList();
+  for (const raw of entries) {
+    const entry = raw.trim().toLowerCase().replace(/\.+$/, '');
+    const family = isIP(entry);
+    if (family) ips.addAddress(entry, family === 6 ? 'ipv6' : 'ipv4');
+    else if (!HOST_PATTERN.test(entry)) throw new Error(`Invalid FETCH_DENY entry: ${JSON.stringify(raw)}`);
+    else if (entry.startsWith('*.')) suffixes.push(entry.slice(2));
+    else exact.add(entry);
+  }
+  return {
+    host: (hostname) => {
+      const h = hostname.toLowerCase().replace(/\.+$/, '');
+      return exact.has(h) || suffixes.some((s) => h === s || h.endsWith(`.${s}`));
+    },
+    address: (ip) => {
+      const family = isIP(ip);
+      if (family === 4) return ips.check(ip, 'ipv4');
+      if (family !== 6) return false;
+      const bare = ip.split('%')[0]!;
+      const v4 = embeddedIpv4(ipv6Bytes(bare));
+      return ips.check(bare, 'ipv6') || (v4 !== null && ips.check(v4, 'ipv4'));
+    },
+  };
+}
+
+/** The production fetcher: safeFetch with the deny list applied to every call. */
+export function fetcherWithDeny(deny: DenyList): SafeFetch {
+  return (url, opts) => safeFetch(url, { ...opts, deny });
+}
+
+let activeFetches = 0;
+const waitingFetches: (() => void)[] = [];
+
+/** Global semaphore: callers beyond MAX_CONCURRENT_FETCHES wait for a slot (FIFO). */
+async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeFetches >= MAX_CONCURRENT_FETCHES) await new Promise<void>((resolve) => { waitingFetches.push(resolve); });
+  else activeFetches++;
+  try {
+    return await fn();
+  } finally {
+    const next = waitingFetches.shift();
+    if (next) next(); // hand the slot over: the count stays the same
+    else activeFetches--;
+  }
+}
 
 /** Rejects with a timeout as soon as `signal` aborts. */
 function untilAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -135,6 +210,7 @@ async function vet(raw: string, opts: SafeFetchOptions, policy: AddressPolicy, s
   if (!policy.allowPort(url.port)) throw new SafeFetchError('port', `Refused port ${url.port}`);
   // WHATWG parsing already turned decimal/hex/octal hosts (2130706433, 0x7f.1) into dotted IPv4.
   const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname;
+  if (opts.deny?.host(host)) throw new SafeFetchError('denied', `Denied host ${host}`);
   let addresses: string[];
   if (isIP(host)) {
     addresses = [host];
@@ -149,6 +225,7 @@ async function vet(raw: string, opts: SafeFetchOptions, policy: AddressPolicy, s
   }
   // One bad address is enough to refuse: the resolver could hand any of them to a later lookup.
   if (addresses.some((a) => !policy.allowAddress(a))) throw new SafeFetchError('private', `Refused address for ${host}`);
+  if (opts.deny && addresses.some((a) => opts.deny!.address(a))) throw new SafeFetchError('denied', `Denied address for ${host}`);
   const address = addresses[0]!;
   return { url, host, address, family: isIP(address) === 6 ? 6 : 4 };
 }
@@ -240,8 +317,12 @@ function request(t: Target, opts: SafeFetchOptions, signal: AbortSignal): Promis
   });
 }
 
-export const safeFetch: SafeFetch = async (url, opts) => {
-  const policy = opts.policy ?? DEFAULT_POLICY;
+export const safeFetch: SafeFetch = (url, opts) => withSlot(() => fetchVetted(url, opts));
+
+async function fetchVetted(url: string, opts: SafeFetchOptions): Promise<SafeFetchResponse> {
+  // The relaxation exists for the test suite only: anywhere else the production rules apply.
+  const policy = opts.policy && process.env.NODE_ENV === 'test' ? opts.policy : DEFAULT_POLICY;
+  // The deadline starts once a slot is held: time spent queued is not the remote's fault.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
   try {
@@ -262,4 +343,4 @@ export const safeFetch: SafeFetch = async (url, opts) => {
   } finally {
     clearTimeout(timer);
   }
-};
+}

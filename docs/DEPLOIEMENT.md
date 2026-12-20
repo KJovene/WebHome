@@ -27,6 +27,7 @@ obligatoire manque ou si le hash n'est pas un hash `argon2id`.
 | `PUBLIC_URL` | oui | `https://hub.kevinjovene.fr` : l'adresse exacte du site. Connexion et déconnexion refusent (403) une requête dont l'en-tête `Origin` est un autre site. |
 | `KUMA_URL` | non | URL d'Uptime Kuma joignable **depuis le conteneur** (WebHome lit `<KUMA_URL>/metrics`). Sans elle, la barre d'état affiche « état inconnu ». |
 | `KUMA_API_KEY` | non | Uptime Kuma → *Paramètres* → *Clés API* → nouvelle clé. |
+| `FETCH_DENY` | non (recommandée) | Hôtes et adresses que WebHome ne doit **jamais** télécharger quand il suit une URL venue d'un flux (page d'article, image), séparés par des virgules : `hote.exemple` (exactement), `*.exemple.fr` (le domaine et tous ses sous-domaines) ou une adresse IP. Le domaine parent de `PUBLIC_URL` (`*.kevinjovene.fr`) est **toujours** refusé, sans rien régler, car les services réservés au VPN (Coolify, n8n, Uptime Kuma…) acceptent l'adresse sous laquelle les conteneurs appellent les noms publics. Valeur recommandée : les adresses publiques du VPS, `51.91.206.163,2001:41d0:304:300::3a66`. Une entrée mal formée empêche le démarrage. |
 | `DATA_DIR`, `PORT` | non | Déjà réglés par l'image (`/app/data`, `3000`) : ne les change pas. |
 
 Ce sont des variables d'**exécution seulement** : dans Coolify, laisse décochée l'option *Build Variable*

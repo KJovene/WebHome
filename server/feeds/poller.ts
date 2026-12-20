@@ -93,8 +93,14 @@ export class FeedPoller {
     })();
   }
 
-  /** Sequential; never throws, a failing feed only records its error. */
+  /** Feeds, then article-page image discovery. Never throws. */
   async refreshAll(): Promise<void> {
+    await this.refreshSources();
+    await this.discoverImages();
+  }
+
+  /** Every feed, sequentially; never throws, a failing feed only records its error. */
+  async refreshSources(): Promise<void> {
     for (const feed of this.feeds) {
       try {
         await this.refresh(feed);
@@ -108,7 +114,6 @@ export class FeedPoller {
         console.error(`[feeds] ${feed.source}: ${msg}`);
       }
     }
-    await this.discoverImages();
   }
 
   /**
@@ -121,7 +126,8 @@ export class FeedPoller {
     try {
       // One id is one link (sha1): a link listed by two feeds is fetched once and marked in both.
       rows = this.db.prepare(
-        `SELECT id, link, MAX(COALESCE(published_at, fetched_at)) AS t FROM feed_items
+        // Dates are clamped to the fetch time so future-dated items cannot take every slot.
+        `SELECT id, link, MAX(MIN(COALESCE(published_at, fetched_at), fetched_at)) AS t FROM feed_items
          WHERE image_url IS NULL AND image_checked = 0 AND feed_url IN (SELECT value FROM json_each(?))
          GROUP BY id ORDER BY t DESC, id LIMIT ?`,
       ).all(this.configured, limit) as { id: string; link: string }[];

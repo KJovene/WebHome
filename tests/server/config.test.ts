@@ -56,6 +56,24 @@ describe('loadConfig', () => {
     expect(moved.allowedOrigins).toEqual(['http://localhost:3001', 'http://localhost:5173']);
   });
 
+  it('denies outbound fetches to the PUBLIC_URL parent domain, plus FETCH_DENY', () => {
+    const base = { NODE_ENV: 'test' };
+    expect(loadConfig({ ...base, PUBLIC_URL: 'https://hub.kevinjovene.fr' }).fetchDeny).toEqual(['*.kevinjovene.fr']);
+    expect(loadConfig({ ...base, PUBLIC_URL: 'https://a.hub.example.fr' }).fetchDeny).toEqual(['*.hub.example.fr']);
+    expect(loadConfig({ ...base, PUBLIC_URL: 'https://example.fr' }).fetchDeny).toEqual(['*.example.fr']);
+    expect(loadConfig({ ...base, PUBLIC_URL: 'http://localhost:3000' }).fetchDeny).toEqual([]);
+    expect(loadConfig({ ...base, PUBLIC_URL: 'http://127.0.0.1:3000' }).fetchDeny).toEqual([]);
+    expect(loadConfig({ ...base, PUBLIC_URL: 'http://[::1]:3000' }).fetchDeny).toEqual([]);
+    expect(loadConfig({ ...base, PUBLIC_URL: 'http://webhome:3000' }).fetchDeny).toEqual([]);
+    expect(loadConfig({
+      ...base, PUBLIC_URL: 'https://hub.kevinjovene.fr', FETCH_DENY: ' 51.91.206.163, 2001:41d0:304:300::3a66 ,*.Other.example,,exact.example ',
+    }).fetchDeny).toEqual(['*.kevinjovene.fr', '51.91.206.163', '2001:41d0:304:300::3a66', '*.other.example', 'exact.example']);
+  });
+
+  it.each(['http://x', 'a b', '*'])('rejects FETCH_DENY=%s', (v) => {
+    expect(() => loadConfig({ NODE_ENV: 'test', FETCH_DENY: v })).toThrow(/FETCH_DENY/);
+  });
+
   it.each(['not a url', 'mailto:x@y.fr'])('rejects PUBLIC_URL=%s', (url) => {
     expect(() => loadConfig({ NODE_ENV: 'test', PUBLIC_URL: url })).toThrow(/Invalid PUBLIC_URL/);
   });

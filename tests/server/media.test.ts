@@ -11,7 +11,7 @@ import { openDb, type Db } from '../../server/db.js';
 import { FeedPoller, type FeedConfig } from '../../server/feeds/poller.js';
 import { extractOgImage } from '../../server/media/ogImage.js';
 import { SafeFetchError, isPublicAddress, safeFetch, type SafeFetchOptions, type SafeFetchResponse } from '../../server/media/safeFetch.js';
-import { MediaStore } from '../../server/media/store.js';
+import { MEDIA_MAX_TOTAL_BYTES, MediaStore } from '../../server/media/store.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -138,6 +138,22 @@ describe('MediaStore', () => {
     expect(readdirSync(dir).sort()).toEqual([`${sha1('b'.repeat(40))}.bin`, `${sha1('b'.repeat(40))}.json`]);
   });
 
+  it('purge also caps the total size, deleting the oldest files first', async () => {
+    const now = Date.now();
+    const store = new MediaStore(dir, undefined, () => now);
+    for (let i = 0; i < 5; i++) {
+      writeFileSync(join(dir, `f${i}.bin`), Buffer.alloc(100));
+      const t = (now - (5 - i) * HOUR) / 1000; // f0 oldest … f4 newest, all younger than 7 days
+      utimesSync(join(dir, `f${i}.bin`), t, t);
+    }
+    await store.purge(7 * DAY, 250);
+    expect(readdirSync(dir).sort()).toEqual(['f3.bin', 'f4.bin']);
+  });
+
+  it('the default size cap is 300 MB', () => {
+    expect(MEDIA_MAX_TOTAL_BYTES).toBe(300 * 1024 * 1024);
+  });
+
   it('purge on a missing directory does nothing', async () => {
     await expect(new MediaStore(join(dir, 'nope')).purge()).resolves.toBeUndefined();
   });
@@ -201,10 +217,21 @@ describe('MediaStore with the real safeFetch against hostile servers', () => {
     expect(await store.get(ID, `http://img.test:${port}/png`)).toEqual({ contentType: 'image/png', body: PNG });
   });
 
-  it('the production fetcher refuses an image URL on a private address', async () => {
-    const store = new MediaStore(dir);
-    expect(await store.get(ID, `http://127.0.0.1:${port}/png`)).toBeNull();
-    expect(await store.get('c'.repeat(40), 'http://169.254.169.254/latest/meta-data/')).toBeNull();
+  it('the production fetcher refuses an image URL on a private address (address rule, default ports)', async () => {
+    const codes: string[] = [];
+    const watched = async (url: string, o: SafeFetchOptions) => {
+      try {
+        return await safeFetch(url, o);
+      } catch (err) {
+        codes.push((err as SafeFetchError).code);
+        throw err;
+      }
+    };
+    const store = new MediaStore(dir, watched);
+    expect(await store.get('c'.repeat(40), 'http://127.0.0.1/png')).toBeNull();
+    expect(await store.get('d'.repeat(40), 'http://10.0.0.5/a.png')).toBeNull();
+    expect(await store.get('e'.repeat(40), 'https://169.254.169.254/latest/meta-data/')).toBeNull();
+    expect(codes).toEqual(['private', 'private', 'private']);
   });
 });
 
@@ -246,6 +273,11 @@ describe('extractOgImage', () => {
 
   it('ignores meta tags past the first 200 KB', () => {
     expect(extractOgImage(`${' '.repeat(210_000)}<meta property="og:image" content="https://img.example/late.jpg">`, base)).toBeNull();
+  });
+
+  it('keeps positions right when lowercasing would change the length (İ)', () => {
+    expect(extractOgImage('<title>İİİ</title><meta property="og:image" content="https://img.example/a.jpg">', base)).toBe('https://img.example/a.jpg');
+    expect(extractOgImage('<title>İİİ</title><META PROPERTY="OG:IMAGE" CONTENT="https://img.example/b.jpg">', base)).toBe('https://img.example/b.jpg');
   });
 
   it('stays fast on hostile markup (bounded scan)', () => {
@@ -396,6 +428,27 @@ describe('FeedPoller.discoverImages', () => {
     const poller = new FeedPoller(db, [feed], feedFetch(rss(1)), () => T0, pageFetch);
     await poller.refreshAll();
     expect(rows()[0]!.image_url).toBe('https://moved.example/post/img/cover.webp');
+  });
+
+  it('future-dated items cannot hog the slots (dates clamped to the fetch time in the ordering)', async () => {
+    const insert = db.prepare(
+      `INSERT INTO feed_items (feed_url, id, category, source, title, link, published_at, fetched_at) VALUES (?, ?, 'devweb', 'Src', ?, ?, ?, ?)`,
+    );
+    for (let i = 0; i < 20; i++) insert.run(feed.url, `f${i}`, `Future ${i}`, `https://news.example/future${i}`, T0 + 365 * DAY, T0 - 2 * HOUR);
+    insert.run(feed.url, 'now', 'Recent', 'https://news.example/recent', T0 - HOUR, T0 - HOUR);
+    const pageFetch = vi.fn(async (url: string) => ({ ...page('/x.png'), finalUrl: url }));
+    await new FeedPoller(db, [feed], feedFetch(rss(0)), () => T0, pageFetch).discoverImages(1);
+    expect(pageFetch.mock.calls.map((c) => c[0])).toEqual(['https://news.example/recent']);
+  });
+
+  it('refreshSources() refreshes the feeds without discovery; refreshAll() does both', async () => {
+    const pageFetch = vi.fn(async (url: string) => ({ ...page('/x.png'), finalUrl: url }));
+    const poller = new FeedPoller(db, [feed], feedFetch(rss(2)), () => T0, pageFetch);
+    await poller.refreshSources();
+    expect(rows()).toHaveLength(2);
+    expect(pageFetch).not.toHaveBeenCalled();
+    await poller.refreshAll();
+    expect(pageFetch).toHaveBeenCalledTimes(2);
   });
 
   it('discoverImages(limit) honours its limit', async () => {

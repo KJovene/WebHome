@@ -7,6 +7,8 @@ const MAX_BYTES = 3 * 1024 * 1024;
 const TIMEOUT_MS = 8_000;
 const NEGATIVE_TTL_MS = 3_600_000;
 export const MEDIA_MAX_AGE_MS = 7 * 86_400_000;
+/** Disk budget of the cache: beyond it, the oldest files go first. */
+export const MEDIA_MAX_TOTAL_BYTES = 300 * 1024 * 1024;
 
 export interface Media { contentType: string; body: Buffer }
 
@@ -112,8 +114,11 @@ export class MediaStore {
     }
   }
 
-  /** Deletes cached files (images, markers, stray temp files) older than `maxAgeMs`. Never throws. */
-  async purge(maxAgeMs = MEDIA_MAX_AGE_MS): Promise<void> {
+  /**
+   * Deletes cached files (images, markers, stray temp files) older than `maxAgeMs`, then the oldest
+   * ones until the total is within `maxTotalBytes`. Never throws.
+   */
+  async purge(maxAgeMs = MEDIA_MAX_AGE_MS, maxTotalBytes = MEDIA_MAX_TOTAL_BYTES): Promise<void> {
     let names: string[];
     try {
       names = await readdir(this.dir);
@@ -121,14 +126,27 @@ export class MediaStore {
       return;
     }
     const cutoff = this.now() - maxAgeMs;
+    const kept: { file: string; size: number; mtimeMs: number }[] = [];
     for (const name of names) {
       if (!/\.(bin|json|tmp)$/.test(name)) continue;
       const file = join(this.dir, name);
       try {
-        if ((await stat(file)).mtimeMs < cutoff) await unlink(file);
+        const { mtimeMs, size } = await stat(file);
+        if (mtimeMs < cutoff) await unlink(file);
+        else kept.push({ file, size, mtimeMs });
       } catch {
         // Gone meanwhile or unreadable: nothing to do.
       }
+    }
+    let total = kept.reduce((sum, f) => sum + f.size, 0);
+    for (const f of kept.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+      if (total <= maxTotalBytes) break;
+      try {
+        await unlink(f.file);
+      } catch {
+        // Already gone: its bytes are freed either way.
+      }
+      total -= f.size;
     }
   }
 }

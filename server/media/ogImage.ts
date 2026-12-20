@@ -27,7 +27,8 @@ function resolve(raw: string, baseUrl: string): string | null {
  */
 export function extractOgImage(html: string, baseUrl: string): string | null {
   const head = html.slice(0, SCAN_BYTES);
-  const lower = head.toLowerCase();
+  // ASCII-only lowercasing keeps every index valid in `head` (toLowerCase turns 'İ' into 2 code units).
+  const lower = head.replace(/[A-Z]+/g, (m) => m.toLowerCase());
   const found = new Map<string, string[]>();
   for (let at = lower.indexOf('<meta', 0), tags = 0; at !== -1 && tags < MAX_TAGS; at = lower.indexOf('<meta', at + 5), tags++) {
     const end = lower.indexOf('>', at);

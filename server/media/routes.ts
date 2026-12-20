@@ -21,7 +21,8 @@ export function createMediaRoutes({ db, media, requireSession }: { db: Db; media
     const row = ITEM_ID.test(id) ? (imageOf.get(id) as { image_url: string } | undefined) : undefined;
     const found = row ? await media.get(id, row.image_url) : null;
     if (!found) return c.json({ error: 'not_found' }, 404);
-    return c.body(new Uint8Array(found.body), 200, {
+    // No copy: a Buffer is a Uint8Array (over a plain ArrayBuffer, never a shared one, here).
+    return c.body(found.body as Uint8Array<ArrayBuffer>, 200, {
       'Content-Type': found.contentType,
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': MEDIA_CSP,

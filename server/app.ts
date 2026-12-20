@@ -13,6 +13,7 @@ import { createEventRoutes } from './agents/routes.js';
 import { createStreamRoutes, defaultProviders, type StateProviders } from './stream.js';
 import { MEDIA_PATH_PREFIX, createMediaRoutes } from './media/routes.js';
 import { MediaStore } from './media/store.js';
+import { createDenyList, fetcherWithDeny } from './media/safeFetch.js';
 
 export interface AppDeps {
   config: Config;
@@ -82,7 +83,9 @@ export function createApp(deps: AppDeps): Hono {
     events, hub, providers: deps.providers ?? defaultProviders, requireSession: auth.requireSession, sessions: auth.sessions,
   }));
   app.route('/api', createMediaRoutes({
-    db: deps.db, media: deps.media ?? new MediaStore(join(deps.config.dataDir, 'media')), requireSession: auth.requireSession,
+    db: deps.db,
+    media: deps.media ?? new MediaStore(join(deps.config.dataDir, 'media'), fetcherWithDeny(createDenyList(deps.config.fetchDeny))),
+    requireSession: auth.requireSession,
   }));
   // Later tasks mount route modules here and guard them with auth.requireSession.
 
