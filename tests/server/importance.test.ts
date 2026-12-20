@@ -137,6 +137,24 @@ describe('sameStory', () => {
     )).toBe(false);
   });
 
+  it('does not merge short titles that only share one or two words', () => {
+    const pairs: Array<[string, string]> = [
+      ['Release notes', 'Weekly release notes'],
+      ['Weekly update', 'Weekly update: Chrome'],
+      ['Release notes', 'Release notes'],
+    ];
+    for (const [a, b] of pairs) {
+      expect(sameStory(item({ title: a }), item({ title: b, source: 'The Hacker News' }))).toBe(false);
+    }
+  });
+
+  it('matches a real same story sharing at least 3 significant words', () => {
+    expect(sameStory(
+      item({ title: 'Microsoft patche une faille critique dans Exchange Server' }),
+      item({ title: 'Faille critique dans Exchange Server : Microsoft publie un correctif', source: 'Zataz' }),
+    )).toBe(true);
+  });
+
   it('never matches across categories', () => {
     expect(sameStory(
       item({ category: 'cyber', title: 'Chrome 143 fixes CVE-2026-7777' }),

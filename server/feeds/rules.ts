@@ -80,6 +80,8 @@ export const VERSION_NUMBER = 'v?\\d+(?:\\.\\d+){0,3}';
 
 /** Grouping: Jaccard on significant title words (≥ MIN_WORD_LENGTH chars, not a stop word, CVE ids removed). */
 export const JACCARD_MIN = 0.5;
+/** Significant title words two titles must share, besides JACCARD_MIN, to be grouped without a common CVE. */
+export const MIN_SHARED_WORDS = 3;
 export const MIN_WORD_LENGTH = 4;
 /** Only words of ≥ 4 chars matter, so shorter stop words are not listed. */
 export const STOP_WORDS: ReadonlySet<string> = new Set([

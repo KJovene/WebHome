@@ -5,7 +5,7 @@
  */
 import type { NewsCategory, NewsTag, NewsTopic } from '../../shared/types.js';
 import {
-  BREACH_CONTEXT_TERMS, BREACH_TERMS, CERT_FR, CRITICAL_TERMS, EXPLOITED_TERMS, FRESHNESS, IMPORTANT_SCORE, JACCARD_MIN,
+  BREACH_CONTEXT_TERMS, BREACH_TERMS, CERT_FR, CRITICAL_TERMS, EXPLOITED_TERMS, FRESHNESS, IMPORTANT_SCORE, JACCARD_MIN, MIN_SHARED_WORDS,
   KNOWN_TECH, LEAK_TERMS, MIN_WORD_LENGTH, POPULAR_TIERS, RANSOMWARE_TERMS, RELEASE_TERMS, SOURCES_TAG, STOP_WORDS,
   TAGS, TAG_ORDER, UNE, VERSION_NUMBER, sourcesLabel, type TagKind,
 } from './rules.js';
@@ -121,11 +121,12 @@ function features(item: StoredItem): Features {
 
 const intersects = (a: Set<string>, b: Set<string>): boolean => [...a].some((x) => b.has(x));
 
-function jaccard(a: Set<string>, b: Set<string>): number {
+/** Jaccard ≥ JACCARD_MIN and at least MIN_SHARED_WORDS significant words in common (short titles never merge on it). */
+function similarWords(a: Set<string>, b: Set<string>): boolean {
   let shared = 0;
   for (const w of a) if (b.has(w)) shared += 1;
   const union = a.size + b.size - shared;
-  return union === 0 ? 0 : shared / union;
+  return shared >= MIN_SHARED_WORDS && shared / union >= JACCARD_MIN;
 }
 
 function sameStoryF(a: Features, b: Features): boolean {
@@ -134,7 +135,7 @@ function sameStoryF(a: Features, b: Features): boolean {
   // Like two different CVEs: titles that both carry numbers and share none (« Chrome 142 » / « Chrome 143 »)
   // are different stories, however close their words.
   if (a.numbers.size > 0 && b.numbers.size > 0 && !intersects(a.numbers, b.numbers)) return false;
-  return jaccard(a.words, b.words) >= JACCARD_MIN;
+  return similarWords(a.words, b.words);
 }
 
 /**

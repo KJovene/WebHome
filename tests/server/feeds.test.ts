@@ -227,9 +227,8 @@ describe('FeedPoller', () => {
     const poller = new FeedPoller(db, [feedA, feedB], fetchFn as unknown as typeof fetch, () => Date.UTC(2026, 11, 18));
     await poller.refreshAll();
     const titles = poller.snapshot(14).news.devweb.map((i) => i.title);
-    // « No date » and « Bad date » are the same story to the grouping (one significant word, « date »).
-    expect(titles[0]).toMatch(/date$/);
-    expect(titles.slice(1)).toEqual([expect.stringContaining('Tom'), 'Premier article', 'Second article']);
+    expect(titles.slice(0, 2).sort()).toEqual(['Bad date', 'No date']);
+    expect(titles.slice(2)).toEqual([expect.stringContaining('Tom'), 'Premier article', 'Second article']);
     expect(poller.snapshot(2).news.devweb).toHaveLength(2);
   });
 
