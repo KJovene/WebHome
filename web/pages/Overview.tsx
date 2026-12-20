@@ -5,8 +5,9 @@ import { AgentsPanel } from '../components/AgentsPanel';
 import { LinksBar } from '../components/LinksBar';
 import { NEWS_COLUMNS, NewsColumn } from '../components/NewsColumn';
 
-/** Titles per column: fewer while the agents take the top half of the screen (the server sends 30). */
-const NEWS_LIMIT = { agents: 8, alone: 14 };
+/** Topics per column: fewer while the agents take the top half of the screen (the server sends 30).
+ *  The featured first row is twice as tall, so it takes two of the 8 / 14 places of the compact rows. */
+const NEWS_LIMIT = { agents: 7, alone: 13 };
 
 interface Props {
   state: DashboardState;
@@ -38,7 +39,8 @@ export function Overview({ state, shown, now }: Props) {
           <NewsColumn
             key={category}
             category={category}
-            items={state.news[category] ?? []}
+            layout="overview"
+            topics={state.news[category] ?? []}
             errors={state.feedErrors.filter((e) => e.category === category).map((e) => e.source)}
             limit={agentsOn ? NEWS_LIMIT.agents : NEWS_LIMIT.alone}
             now={now}

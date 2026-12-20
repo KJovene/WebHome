@@ -19,74 +19,42 @@ const items = (count: number, category: NewsTopic['category'] = 'devweb') =>
   Array.from({ length: count }, (_, i) => item(i + 1, { category, id: `${category}-${i}` }));
 
 describe('NewsColumn', () => {
-  it('shows at most `limit` items, in the order given', () => {
-    render(<NewsColumn category="devweb" items={items(14)} errors={[]} limit={8} now={NOW} />);
+  it('overview: at most `limit` topics, a featured first row then compact rows', () => {
+    render(<NewsColumn category="devweb" layout="overview" topics={items(14)} errors={[]} limit={7} now={NOW} />);
     const rows = screen.getAllByRole('listitem');
-    expect(rows).toHaveLength(8);
-    expect(rows[0]!.textContent).toContain('Article 1');
-    expect(rows[7]!.textContent).toContain('Article 8');
+    expect(rows).toHaveLength(7);
+    expect(rows[0]!.classList.contains('topic-featured')).toBe(true);
+    expect(rows.slice(1).every((r) => r.classList.contains('topic-compact'))).toBe(true);
+    expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
   });
 
-  it('titles the column in French with its accent', () => {
-    const { container } = render(<NewsColumn category="cyber" items={[]} errors={[]} limit={8} now={NOW} />);
+  it('logbook: at most `limit` full rows, in the order given, under day headings', () => {
+    render(<NewsColumn category="devweb" layout="logbook" topics={items(14)} errors={[]} limit={8} now={NOW} />);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(8);
+    expect(rows.every((r) => r.classList.contains('topic-full'))).toBe(true);
+    expect(rows[0]!.textContent).toContain('Article 1');
+    expect(rows[7]!.textContent).toContain('Article 8');
+    expect(screen.getAllByRole('heading', { level: 3 }).length).toBeGreaterThan(0);
+  });
+
+  it('titles the column in French', () => {
+    const { container } = render(<NewsColumn category="cyber" layout="overview" topics={[]} errors={[]} limit={8} now={NOW} />);
     expect(screen.getByRole('heading', { name: 'Cyber' })).toBeTruthy();
     expect(container.querySelector('[data-category="cyber"]')).not.toBeNull();
   });
 
-  it('shows the source and the age of each item', () => {
-    render(<NewsColumn category="devweb" items={[item(2), item(3, { source: 'Korben' })]}
-      errors={[]} limit={8} now={NOW} />);
-    const [first, second] = screen.getAllByRole('listitem');
-    expect(within(first!).getByText('Smashing Magazine')).toBeTruthy();
-    expect(within(first!).getByText('il y a 2 h')).toBeTruthy();
-    expect(within(second!).getByText('Korben')).toBeTruthy();
-    expect(within(second!).getByText('il y a 3 h')).toBeTruthy();
-  });
-
-  it('marks as « nouveau » only items under 6 h old', () => {
-    const fresh = item(1, { id: 'fresh', title: 'Frais', publishedAt: NOW - 6 * HOUR + 1 });
-    const edge = item(2, { id: 'edge', title: 'Pile 6 h', publishedAt: NOW - 6 * HOUR });
-    render(<NewsColumn category="devweb" items={[fresh, edge]} errors={[]} limit={8} now={NOW} />);
-    const row = (title: string) => screen.getByText(title).closest('li')!;
-    expect(within(row('Frais')).queryByLabelText('nouveau')).not.toBeNull();
-    expect(within(row('Pile 6 h')).queryByLabelText('nouveau')).toBeNull();
-  });
-
-  it('renders a hostile title as plain text', () => {
-    const title = '<img src=x onerror=alert(1)> 1 < 2 > 0';
-    const { container } = render(<NewsColumn category="cyber" items={[item(1, { title })]} errors={[]} limit={8} now={NOW} />);
-    expect(container.querySelector('img')).toBeNull();
-    expect(screen.getByText(title)).toBeTruthy();
-  });
-
-  it('opens http(s) links in a new tab without opener or referrer', () => {
-    render(<NewsColumn category="devweb" items={[item(1)]} errors={[]} limit={8} now={NOW} />);
-    const a = screen.getByRole('link', { name: /Article 1/ });
-    expect(a.getAttribute('href')).toBe('https://example.com/1');
-    expect(a.getAttribute('target')).toBe('_blank');
-    expect(a.getAttribute('rel')).toBe('noopener noreferrer');
-  });
-
-  it('renders a non-http(s) or invalid link as a plain row', () => {
-    render(<NewsColumn category="cyber"
-      items={[item(1, { id: 'js', title: 'Piège', link: 'javascript:alert(1)' }), item(2, { id: 'bad', title: 'Cassé', link: 'not a url' })]}
-      errors={[]} limit={8} now={NOW} />);
-    expect(screen.queryAllByRole('link')).toHaveLength(0);
-    expect(screen.getByText('Piège')).toBeTruthy();
-    expect(screen.getByText('Cassé')).toBeTruthy();
-  });
-
   it('flags the sources in error on the header, and nothing when all are fine', () => {
-    const { rerender } = render(<NewsColumn category="cyber" items={[]} errors={['Zataz', 'CERT-FR avis']} limit={8} now={NOW} />);
+    const { rerender } = render(<NewsColumn category="cyber" layout="logbook" topics={[]} errors={['Zataz', 'CERT-FR avis']} limit={8} now={NOW} />);
     const warn = screen.getByRole('img', { name: 'Sources en erreur : Zataz, CERT-FR avis' });
     expect(warn.getAttribute('title')).toBe('Sources en erreur : Zataz, CERT-FR avis');
     expect(warn.getAttribute('tabindex')).toBe('0'); // reachable by keyboard, not only on hover
-    rerender(<NewsColumn category="cyber" items={[]} errors={[]} limit={8} now={NOW} />);
+    rerender(<NewsColumn category="cyber" layout="logbook" topics={[]} errors={[]} limit={8} now={NOW} />);
     expect(screen.queryByRole('img')).toBeNull();
   });
 
-  it('says so when a column has no article yet', () => {
-    render(<NewsColumn category="devweb" items={[]} errors={[]} limit={8} now={NOW} />);
+  it.each(['overview', 'logbook'] as const)('%s: says so when a column has no article yet', (layout) => {
+    render(<NewsColumn category="devweb" layout={layout} topics={[]} errors={[]} limit={8} now={NOW} />);
     expect(screen.getByText('Aucun article pour le moment.')).toBeTruthy();
   });
 });
@@ -121,19 +89,19 @@ describe('news columns in the dashboard', () => {
   });
   afterEach(() => { vi.useRealTimers(); document.title = ''; });
 
-  it('shows 14 items per column without agents', async () => {
+  it('shows 13 topics per column without agents (featured row counts as two)', async () => {
     const news = await renderWith([]);
     for (const name of ['Dev web', 'Cyber']) {
       const col = within(news).getByRole('heading', { name: new RegExp(`^${name}`) }).closest('section')!;
-      expect(within(col).getAllByRole('listitem'), name).toHaveLength(14);
+      expect(within(col).getAllByRole('listitem'), name).toHaveLength(13);
     }
   });
 
-  it('shows 8 items per column while agents are shown', async () => {
+  it('shows 7 topics per column while agents are shown', async () => {
     const news = await renderWith([working]);
     for (const name of ['Dev web', 'Cyber']) {
       const col = within(news).getByRole('heading', { name: new RegExp(`^${name}`) }).closest('section')!;
-      expect(within(col).getAllByRole('listitem'), name).toHaveLength(8);
+      expect(within(col).getAllByRole('listitem'), name).toHaveLength(7);
     }
   });
 

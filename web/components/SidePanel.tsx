@@ -50,7 +50,7 @@ function badgeFor(route: Route, b: NavBadges): Badge | null {
       return null;
     case '/veille':
       return b.veille > 0
-        ? { text: String(b.veille), tone: 'new', description: `${b.veille} ${b.veille > 1 ? 'nouveaux titres' : 'nouveau titre'}` }
+        ? { text: String(b.veille), tone: 'new', description: `${b.veille} ${b.veille > 1 ? 'sujets importants' : 'sujet important'} du jour` }
         : null;
     case '/agents': {
       const { count, tone } = b.agents;

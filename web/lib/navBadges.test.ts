@@ -53,12 +53,18 @@ describe('navBadges', () => {
   });
 
   describe('veille', () => {
-    it('counts the items under 6 h across both columns', () => {
-      const state = baseState({ news: {
-        devweb: newsItems('devweb', 10, 30 * MIN),       // 30 min, 1 h 30, … 5 h 30 → 6 under 6 h
-        cyber: newsItems('cyber', 3, 5 * HOUR),          // 5 h → 1
-      } });
-      expect(navBadges(state, NOW).veille).toBe(7);
+    it('counts the important topics under 24 h across both columns', () => {
+      const important = (t: ReturnType<typeof newsItems>[number]) => ({ ...t, important: true });
+      const devweb = newsItems('devweb', 4, 22 * HOUR).map(important);   // 22 h, 23 h, 24 h, 25 h → 2
+      const cyber = [
+        ...newsItems('cyber', 2, 10 * MIN).map(important),                 // 2
+        ...newsItems('cyber', 3, 30 * MIN).map((t) => ({ ...t, id: `x-${t.id}` })), // fresh, not important → 0
+      ];
+      expect(navBadges(baseState({ news: { devweb, cyber } }), NOW).veille).toBe(4);
+    });
+
+    it('is 0 without an important topic of the day', () => {
+      expect(navBadges(baseState({ news: { devweb: newsItems('devweb', 5, MIN), cyber: [] } }), NOW).veille).toBe(0);
     });
   });
 });

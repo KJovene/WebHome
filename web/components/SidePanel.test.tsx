@@ -86,10 +86,10 @@ describe('SidePanel', () => {
     expect(link(/^VPS/).getAttribute('aria-label')).toBe('VPS, état inconnu');
   });
 
-  it('counts the new titles of the veille', () => {
+  it('counts the important topics of the day in the veille', () => {
     render(<SidePanel route="/" onNavigate={() => {}} badges={{ ...quiet, veille: 7 }} />);
     expect(link(/^Veille/).querySelector('.nav-badge')!.textContent).toBe('7');
-    expect(link(/^Veille/).getAttribute('aria-label')).toBe('Veille, 7 nouveaux titres');
+    expect(link(/^Veille/).getAttribute('aria-label')).toBe('Veille, 7 sujets importants du jour');
   });
 
   it('keeps every label as a tooltip for the icons-only panel', () => {
