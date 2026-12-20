@@ -15,6 +15,11 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     assetsInlineLimit: 0,
   },
+  // Pre-bundle every React entry up front: a mid-session re-optimization would give the page two React
+  // copies (old and new ?v= hashes) if the HMR socket can't deliver the reload — « Invalid hook call ».
+  optimizeDeps: {
+    include: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
+  },
   server: {
     port: 5173,
     strictPort: true,
