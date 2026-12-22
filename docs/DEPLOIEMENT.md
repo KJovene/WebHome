@@ -11,7 +11,7 @@ toi-même.
 | `Dockerfile` | Image en trois étapes (dépendances de production, build, exécution) : Node 24 (Debian slim), front Vite dans `dist/web`, serveur compilé dans `dist/server` (pas de `tsx` à l'exécution), `config/` copié à côté, utilisateur non privilégié `node`, base SQLite dans `/app/data`, contrôle de santé sur `/api/health`, port 3000. |
 | `.dockerignore` | Garde hors de l'image les secrets, la base locale, `node_modules`, `docs/` et l'historique git. |
 | `ops/webhome-backup.sh` | Sauvegarde en ligne de la base (7 copies gardées), à lancer sur le VPS. |
-| `hooks/install.sh` | Installe le hook Claude Code sur le Mac. |
+| `hooks/install.sh` | Installe le hook Claude Code sur une machine (Mac, Windows, Linux/WSL). |
 
 L'image est **configurée au démarrage** : aucune variable n'est lue pendant le build. Le serveur refuse
 de démarrer (message `Missing env: …` ou `Invalid LOGIN_PASSWORD_HASH …`, code 1) si une variable
@@ -147,7 +147,32 @@ pbpaste > ~/.config/webhome/token && chmod 600 ~/.config/webhome/token
 ```
 
 Lance ensuite une session Claude Code : elle doit apparaître dans le panneau des agents de la page.
-Le hook ne s'installe que sur le Mac (les questions simples sur Windows n'ont pas besoin de suivi).
+
+### Sur une autre machine (PC fixe Windows)
+
+Le hook s'installe **une fois par machine** : chacune envoie ses propres sessions, avec le même
+`AGENT_TOKEN`. Sous Windows, il lui faut Git Bash (Git for Windows) et `jq` ; dans PowerShell :
+
+```powershell
+winget install Git.Git
+winget install jqlang.jq
+```
+
+Puis, dans **Git Bash** ouvert après ces installations :
+
+```bash
+git clone -b dev https://github.com/KJovene/WebHome.git && cd WebHome
+hooks/install.sh https://hub.kevinjovene.fr
+```
+
+Copie `AGENT_TOKEN` dans le presse-papiers, puis :
+
+```bash
+cat /dev/clipboard > ~/.config/webhome/token && chmod 600 ~/.config/webhome/token
+```
+
+Redémarre Claude Code. Si Claude Code tourne dans WSL, fais l'installation **dans WSL**
+(`sudo apt install jq curl git`) : WSL a son propre `~/.claude`.
 
 ## Page de démarrage de Chrome
 

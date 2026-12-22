@@ -3,8 +3,15 @@
 # Usage: hooks/install.sh [WEBHOME_URL]   (e.g. https://hub.kevinjovene.fr)
 # Appends one entry per event to ~/.claude/settings.json (existing hooks are kept).
 set -euo pipefail
+export MSYS_NO_PATHCONV=1 # Git Bash: jq gets its arguments untouched, and files on stdin only
 
-command -v jq >/dev/null 2>&1 || { echo "jq est requis (brew install jq)" >&2; exit 1; }
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) jq_hint="winget install jqlang.jq, puis rouvrez Git Bash"; paste_cmd="cat /dev/clipboard" ;;
+  Darwin) jq_hint="brew install jq"; paste_cmd="pbpaste" ;;
+  *) jq_hint="sudo apt install jq"; paste_cmd="cat" ;;
+esac
+
+command -v jq >/dev/null 2>&1 || { echo "jq est requis ($jq_hint)" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "curl est requis" >&2; exit 1; }
 
 src_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -30,12 +37,13 @@ chmod 755 "$hook_dest"
 echo "Hook copié : $hook_dest"
 
 [ -f "$settings" ] || echo '{}' > "$settings"
-jq -e 'type == "object"' "$settings" >/dev/null 2>&1 \
+jq -e 'type == "object"' < "$settings" >/dev/null 2>&1 \
   || { echo "$settings n'est pas un JSON valide, abandon (rien modifié)." >&2; exit 1; }
 
 tmp=$(mktemp "$settings.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
-jq --arg cmd "$(printf '%s' "$hook_dest" | jq -Rr @sh)" '
+cmd=$(printf '%s' "$hook_dest" | jq -Rr @sh | tr -d '\r')
+jq --arg cmd "$cmd" '
   ["SessionStart","UserPromptSubmit","PreToolUse","PostToolUse",
    "Notification","Stop","SubagentStop","SessionEnd"] as $events
   | reduce $events[] as $e (.;
@@ -44,9 +52,9 @@ jq --arg cmd "$(printf '%s' "$hook_dest" | jq -Rr @sh)" '
           then .
           else . + [{matcher: "*", hooks: [{type: "command", command: $cmd, async: true}]}]
           end))
-' "$settings" > "$tmp"
+' < "$settings" | tr -d '\r' > "$tmp"
 
-if cmp -s "$tmp" "$settings" || [ "$(jq -S . "$tmp")" = "$(jq -S . "$settings")" ]; then
+if cmp -s "$tmp" "$settings" || [ "$(jq -S . < "$tmp")" = "$(jq -S . < "$settings")" ]; then
   echo "settings.json déjà configuré, rien à changer."
 else
   backup="$settings.bak-webhome-$(date +%Y%m%d-%H%M%S)"
@@ -68,4 +76,5 @@ fi
 
 echo
 echo "Dernière étape (à faire vous-même) : copiez AGENT_TOKEN dans le presse-papiers, puis"
-echo "  pbpaste > $cfg_dir/token && chmod 600 $cfg_dir/token"
+[ "$paste_cmd" != "cat" ] || echo "  (collez le jeton, Entrée, puis Ctrl+D)"
+echo "  $paste_cmd > $cfg_dir/token && chmod 600 $cfg_dir/token"

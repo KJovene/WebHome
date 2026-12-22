@@ -2,6 +2,10 @@
 # WebHome hook for Claude Code: posts a trimmed, secret-masked event to the
 # WebHome server. Never blocks, never prints on stdout, always exits 0.
 # Config: ~/.config/webhome/{url,token}; env overrides WEBHOME_URL, WEBHOME_TOKEN_FILE.
+# Runs on macOS, Linux/WSL and Windows (Git Bash). There, jq and curl are native
+# programs: jq ends lines with CRLF and neither can open /dev/fd/N.
+
+export MSYS_NO_PATHCONV=1 # Git Bash: pass arguments to jq/curl untouched
 
 cfg="${HOME:-/nonexistent}/.config/webhome"
 input=$(cat) # drain stdin first so Claude Code never gets EPIPE
@@ -23,6 +27,7 @@ command -v curl >/dev/null 2>&1 || exit 0
 { read -r ts; read -r event; read -r cwd; } < <(
   printf '%s' "$input" | jq -r '(now * 1000 | floor), (.hook_event_name // ""), (.cwd // "")' 2>/dev/null
 )
+ts="${ts%$'\r'}"; event="${event%$'\r'}"; cwd="${cwd%$'\r'}"
 [ -n "$ts" ] || exit 0
 
 (
@@ -35,6 +40,7 @@ command -v curl >/dev/null 2>&1 || exit 0
       ;;
   esac
 
+  # Ends with tojson: the JSON payload as a quoted, escaped curl config string.
   payload=$(printf '%s' "$input" | jq -c --arg branch "$branch" --argjson ts "$ts" '
     def mask:
       if type == "string" then
@@ -53,11 +59,14 @@ command -v curl >/dev/null 2>&1 || exit 0
         | gsub("[A-Za-z0-9+_-]{33,}={0,2}"; "[masqué]")
       else . end;
     def cut($n): if type == "string" then .[0:$n] else . end;
+    # C:\a\b or \\server\a: compare and split with forward slashes.
+    def slashes: if type == "string" and test("^([A-Za-z]:|\\\\)\\\\") then gsub("\\\\"; "/") else . end;
     (.cwd // "") as $cwd
+    | ($cwd | slashes) as $dir
     | (.tool_input // {}) as $ti
     | (.tool_name // "") as $tool
     | (if   ($tool | IN("Read","Edit","Write","MultiEdit","NotebookEdit"))
-              then ($ti.file_path // $ti.notebook_path // "" | ltrimstr($cwd + "/"))
+              then ($ti.file_path // $ti.notebook_path // "" | slashes | ltrimstr($dir + "/"))
        elif $tool == "Bash"      then ($ti.command // "")
        elif ($tool | IN("Grep","Glob")) then ($ti.pattern // "")
        elif $tool == "WebFetch"  then (($ti.url // "") | (try capture("^[A-Za-z][A-Za-z0-9+.-]*://(?<h>[^/:?#]+)").h catch "") // "")
@@ -75,7 +84,7 @@ command -v curl >/dev/null 2>&1 || exit 0
           session_id: .session_id,
           event: $ev,
           ts: $ts,
-          project: ($cwd | split("/") | map(select(. != "")) | last // ""),
+          project: ($dir | split("/") | map(select(. != "")) | last // ""),
           cwd: ($cwd | cut(300))
         }
         + (if $branch != "" then {branch: ($branch | cut(100))} else {} end)
@@ -91,16 +100,16 @@ command -v curl >/dev/null 2>&1 || exit 0
              then {message: (.message | mask | cut(200))} else {} end)
         + (if $ev == "Notification" and ((.notification_type // "") != "")
              then {notification_type: (.notification_type | cut(100))} else {} end)
+        | tojson
       end
   ' 2>/dev/null)
 
+  payload="${payload%$'\r'}"
   [ -n "$payload" ] || exit 0
 
-  # Token goes through a config on a pipe so it never shows up in `ps`.
-  printf '%s' "$payload" | curl -q -sS --max-time 3 \
-    --config <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
-    -H 'Content-Type: application/json' \
-    --data-binary @- "$url/api/events"
+  # Token and payload go through a config on stdin so they never show up in `ps`.
+  printf 'header = "Authorization: Bearer %s"\ndata-binary = %s\n' "$token" "$payload" \
+    | curl -q -sS --max-time 3 --config - -H 'Content-Type: application/json' "$url/api/events"
 ) </dev/null >/dev/null 2>&1 &
 
 exit 0

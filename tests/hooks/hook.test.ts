@@ -445,3 +445,72 @@ describe('install.sh', () => {
     expect(c!.auth).toBe('Bearer e2e');
   });
 });
+
+/**
+ * Git Bash on Windows, as far as macOS/Linux can imitate it: jq and curl are native Windows programs there.
+ * jq ends its lines with CRLF; neither can open a POSIX path (/dev/fd/N, or /c/... when conversion is off).
+ */
+describe('Windows (Git Bash)', () => {
+  function windowsPath(): string {
+    const bin = mktmp('webhome-winbin-');
+    for (const tool of ['jq', 'curl']) {
+      const real = execFileSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
+      const out = tool === 'jq' ? ` | awk '{ printf "%s\\r\\n", $0 }'` : '';
+      writeFileSync(join(bin, tool), [
+        '#!/bin/bash',
+        'set -o pipefail',
+        'for a in "$@"; do case "$a" in /*) echo "no such file: $a" >&2; exit 2 ;; esac; done',
+        `'${real}' "$@"${out}`,
+        '',
+      ].join('\n'), { mode: 0o755 });
+    }
+    return `${bin}:${process.env.PATH}`;
+  }
+  const cwd = 'C:\\Users\\kevin\\Projets\\WebHome';
+  const event = (extra: object) => JSON.stringify({ session_id: 'sess-win', cwd, ...extra });
+
+  it('delivers the event, with the project name taken from a C:\\ path', async () => {
+    const r = runHook(event({ hook_event_name: 'UserPromptSubmit', prompt: 'Dis "é" \\ puis\nva à la ligne' }), { PATH: windowsPath() });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe('');
+    const [c] = await waitForRequests(1);
+    expect(c!.auth).toBe('Bearer test-token-123');
+    expect(c!.type).toBe('application/json');
+    expect(c!.body).toMatchObject({ project: 'WebHome', cwd, prompt: 'Dis "é" \\ puis\nva à la ligne' });
+    expect(incomingEventSchema.safeParse(c!.body).success).toBe(true);
+  });
+
+  it('shows file paths relative to the project, with forward slashes', async () => {
+    runHook(event({
+      hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_use_id: 't1',
+      tool_input: { file_path: `${cwd}\\server\\app.ts` },
+    }), { PATH: windowsPath() });
+    const [c] = await waitForRequests(1);
+    expect(c!.body.target).toBe('server/app.ts');
+  });
+
+  it('keeps a backslash that belongs to a POSIX folder name', async () => {
+    runHook(JSON.stringify({ session_id: 's', hook_event_name: 'Stop', cwd: '/tmp/a\\b' }));
+    const [c] = await waitForRequests(1);
+    expect(c!.body.project).toBe('a\\b');
+  });
+
+  it('installs a clean command, twice without change', () => {
+    const run = () => spawnSync('bash', [installer, 'https://hub.example.fr'], {
+      encoding: 'utf8', env: { PATH: windowsPath(), HOME: home },
+    });
+    const first = run();
+    expect(first.stderr).toBe('');
+    expect(first.status).toBe(0);
+    const settings = readFileSync(join(home, '.claude/settings.json'), 'utf8');
+    expect(settings).not.toContain('\r');
+    expect(JSON.parse(settings).hooks.Stop[0].hooks[0].command).toBe(`'${home}/.claude/hooks/webhome-hook.sh'`);
+    expect(run().stdout).toContain('rien à changer');
+    expect(readFileSync(join(home, '.claude/settings.json'), 'utf8')).toBe(settings);
+  });
+
+  it('shell scripts are checked out with LF endings', () => {
+    const attr = execFileSync('git', ['check-attr', 'eol', 'hooks/webhome-hook.sh', 'hooks/install.sh'], { cwd: root, encoding: 'utf8' });
+    expect(attr.match(/eol: lf/g)).toHaveLength(2);
+  });
+});
